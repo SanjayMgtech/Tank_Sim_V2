@@ -4088,3 +4088,28 @@ rolling back is that one component property.**
 - Runtime: the AnimBP poses the new mesh (levers sit at the animated rest, ~20deg off bind pose); GunnerSeat
   0.00cm from `b_UpperSocket`; `TankSim.*` 13/13. Owed a headset look: overall brightness (if it reads too
   dark, the BaseColor may already contain AO - drop the ORM.R -> AO link in `M_InteriorBaked`).
+
+## 🎨 T-90 gets the same baked interior and rotation wiring (2026-12-15)
+`BP_T90_Controller_Chaos` had **no** interior at all (no Blueprint-owned components). It now carries the
+VK1602's crew compartment, wired exactly like the VK so every interior rotation runs unchanged:
+- **`Tank_SkeletalMesh`** (SCS root, attached under the native `VehicleMesh`): `Tank_Interior_Baked` with
+  **`ABP_VK1602Leopard_Interior`** - reused, not duplicated: same skeleton (`Tank_New_Skeleton`), and it only
+  talks to the tank through `ATSTankControllerBase`. Settings copied from the VK component: NoCollision,
+  `AlwaysTickPoseAndRefreshBones`, update-rate optimisations off.
+- That one component is enough for the C++ side: `SyncInteriorMeshTickToPawn` (no frame lag), the
+  `b_Upper` turret basket (`GetInteriorTurretRotation`), gas/brake/lever poses (C++ defaults = the measured
+  VK poses for this very mesh) and the lever grab sockets (`FindLeverGrabMesh` searches every mesh).
+- **EventGraph BeginPlay**: `Parent: BeginPlay -> Attach GunnerSeat to Tank_SkeletalMesh @ b_UpperSocket
+  (Snap)`, copied node-for-node from the VK (`copy_nodes`). The Commander still rides the hull's `turret`
+  bone via `AttachTurretCrewSeats`.
+- **Placement is a pivot match, not a guess:** relative location **(-6.92, 3.70, 0)** puts the interior's
+  `b_Upper` pivot (3.70, -3.70) exactly over the T-90 `turret` bone (-3.22, 0) - measured 0.00cm XY error -
+  so the basket (and the Gunner on it) spins on the same axis as the exterior turret and the Commander.
+  The VK1602 itself is 5.2cm off-axis at offset 0. Z left at 0.
+- ⬜ **Seats are still the master's VK values.** `DriverSeat` (88,-41,106) and `CommanderSeat` (-30,23,144)
+  are inherited, so the T-90 override is human-only (Components panel). To sit exactly where they do on the
+  VK relative to the interior: DriverSeat **(81.08, -37.30, 106)**, CommanderSeat **(-36.92, 26.70, 144)**.
+  Verify with `get_inherited_component_override`.
+- Verified statically (editor world, no PIE): BP `UpToDate` 0/0, lever sockets resolve on the interior,
+  `TankSim.*` 13/13. **Owed a runtime look:** basket traverses with the gun, pedals/levers follow the
+  driver, and whether the VK-shaped interior clips the T-90 hull anywhere.
