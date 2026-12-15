@@ -4118,9 +4118,25 @@ has **yaw +90** (mesh -Y -> tank +X, mesh +X -> tank right). Port = left, starbo
   are NOT used: they are VK bone-space absolutes.
 - **GunnerSeat:** the BeginPlay attach node now attaches to `Tank_SkeletalMesh` socket **`Turret`** with
   **KeepWorld** (it snapped to the VK's `b_UpperSocket`, which this mesh does not have).
-- ⬜ **Seats are still the master's VK values**, and the T-90 driver controls sit far forward of them: handle
-  tops at about tank (227, +-30.6, 115), pads at X 244, while `DriverSeat` is at (88,-41,106). An inherited
-  override is human-only. Drag `DriverSeat` / `GunnerSeat` / `CommanderSeat` in the T-90's Components panel.
+- **Crew stations** (scene components under `Tank_SkeletalMesh`, socket `Turret`, so they traverse with the
+  basket). These are the names `ATSCrewPawn` looks for first:
+  | Component | Mesh-space eye point | Taken from |
+  |---|---|---|
+  | `GunnerScene` | (-51, 40, 112), facing mesh -Y | gunner seat centreline, 8cm behind the sight eyepieces (y 31-32, z 111) |
+  | `CommanderScoopScene` | (51, 38, 112), facing mesh -Y | behind the twin-eyepiece sight (glass centre x 51) |
+  | `CommanderScreenScene` | (51, 45, 109), pitch -21 | looking down at `SM_Commander_Lower_Display` (51, 24, 101) |
+  Positions come from the `.blend`, which keeps every part as its own object: Blender (x, y, z) m ->
+  `SK_T90_Crew` mesh (x, -y, z) * 100. The FBX is one merged mesh and has no per-part data. Read it headless:
+  `blender.exe -b --disable-autoexec T90_Crew_Rig.blend --python <script>` (Steam install). The relative values are
+  in the Turret bone's space (roll 90), so they look odd in the Details panel. Verified 0.000cm in mesh space.
+  Still needed: no T-90 `DriverSeat` (it is inherited, so it has to be set by hand), no screens or scene captures,
+  and no `CommanderScreen` widget component.
+- ⚠ **The interior's transform was changed after it was first placed:** it is now (18.75, 0, 72.99), scale
+  **0.515**, saved 12:32 on 2026-12-15 by someone other than this session. The stations ride the bone, so they
+  scale with it. At 0.515 a human-sized VR crew sits in a half-size cabin.
+- ⚠ **`BP_VK1602Leopard_Controller_Chaos` was also edited to use `SK_T90_Crew`** (scale 0.644, still running
+  `ABP_VK1602Leopard_Interior`, whose bones this mesh lacks). That breaks `TankSim.VR.ManualDriving.Pipeline` and
+  `.Feedback`, which spawn the VK and need `LeverHandle_L/R`. It was not committed by this session.
 - ⬜ **No `LeverHandle_L/R` sockets** on `SK_T90_Crew_Skeleton`, so VR Manual-mode lever grabs find nothing on
   the T-90. Measured handle-top centroids (mesh space, for `add_socket` on the handle bones):
   port (-30.6,-174.78,55.27), starboard (30.6,-174.78,55.27). `LeverPullAxisLocal` / `LeverPullDistance`
