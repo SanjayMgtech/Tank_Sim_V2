@@ -35,6 +35,13 @@ class UTSRoleDebugWidget : public UUserWidget
 	GENERATED_BODY()
 
 public:
+	// The house UI look (docs/claude/ui-style.md); other panels copy it so they match this console.
+	const FTSLobbyConsoleStyle& GetConsoleStyle() const { return ConsoleStyle; }
+
+	// For the host dock: the visible panel (what slides), and how many teams the console shows.
+	UWidget* GetDrawerContent() const;
+	int32 GetNumTeams() const { return NumTeams; }
+
 	UTSRoleDebugWidget(const FObjectInitializer& ObjectInitializer);
 
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;

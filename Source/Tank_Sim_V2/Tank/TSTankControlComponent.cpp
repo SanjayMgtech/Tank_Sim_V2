@@ -70,6 +70,14 @@ bool UTSTankControlComponent::TryApplyDriveInput(ATSTankPlayerState* Requester, 
 	return true;
 }
 
+void UTSTankControlComponent::ApplyDriveInputAuthority(float Throttle, float Steering)
+{
+	if (GetOwner() && GetOwner()->HasAuthority())
+	{
+		SetDriveInputInternal(FVector2D(FMath::Clamp(Throttle, -1.f, 1.f), FMath::Clamp(Steering, -1.f, 1.f)));
+	}
+}
+
 void UTSTankControlComponent::SetDriveInputInternal(const FVector2D& NewInput)
 {
 	CurrentDriveInput = NewInput;

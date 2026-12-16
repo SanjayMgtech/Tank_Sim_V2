@@ -102,6 +102,7 @@ namespace TSLobbyConsoleUI
 	void ApplyButtonColor(UButton* Button, const FLinearColor& Base, const FTSLobbyConsoleStyle& Style);
 
 	void SetFont(UTextBlock* Text, int32 Size, bool bBold, int32 LetterSpacing = 0);
+
 }
 
 UCLASS()

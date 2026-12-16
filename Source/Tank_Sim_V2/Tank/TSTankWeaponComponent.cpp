@@ -56,10 +56,17 @@ bool UTSTankWeaponComponent::TryAimTurret(ATSTankPlayerState* Requester, FVector
 		return false;
 	}
 
-	CurrentAimPoint = AimPoint;
-	OnRep_AimPoint();
-
+	AimTurretAuthority(AimPoint);
 	return true;
+}
+
+void UTSTankWeaponComponent::AimTurretAuthority(const FVector& AimPoint)
+{
+	if (GetOwner() && GetOwner()->HasAuthority())
+	{
+		CurrentAimPoint = AimPoint;
+		OnRep_AimPoint();
+	}
 }
 
 void UTSTankWeaponComponent::OnRep_AimPoint()
@@ -73,6 +80,16 @@ void UTSTankWeaponComponent::OnRep_AimPoint()
 bool UTSTankWeaponComponent::TryFireMainCannon(ATSTankPlayerState* Requester)
 {
 	if (!GetOwner() || !GetOwner()->HasAuthority() || !HasGunnerAccess(GetCrewComponent(), Requester, ETSCapability::MainCannon))
+	{
+		return false;
+	}
+
+	return FireMainCannonAuthority();
+}
+
+bool UTSTankWeaponComponent::FireMainCannonAuthority()
+{
+	if (!GetOwner() || !GetOwner()->HasAuthority())
 	{
 		return false;
 	}
@@ -106,6 +123,16 @@ void UTSTankWeaponComponent::MulticastFireMainCannon_Implementation()
 bool UTSTankWeaponComponent::TryFireMachineGun(ATSTankPlayerState* Requester)
 {
 	if (!GetOwner() || !GetOwner()->HasAuthority() || !HasGunnerAccess(GetCrewComponent(), Requester, ETSCapability::MachineGun))
+	{
+		return false;
+	}
+
+	return FireMachineGunAuthority();
+}
+
+bool UTSTankWeaponComponent::FireMachineGunAuthority()
+{
+	if (!GetOwner() || !GetOwner()->HasAuthority())
 	{
 		return false;
 	}
@@ -180,7 +207,12 @@ bool UTSTankWeaponComponent::TryReload(ATSTankPlayerState* Requester)
 		return false;
 	}
 
-	if (bReloading)
+	return ReloadAuthority();
+}
+
+bool UTSTankWeaponComponent::ReloadAuthority()
+{
+	if (!GetOwner() || !GetOwner()->HasAuthority() || bReloading)
 	{
 		return false;
 	}

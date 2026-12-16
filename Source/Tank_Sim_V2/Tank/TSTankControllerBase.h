@@ -1252,6 +1252,35 @@ protected:
 	void OnRep_TeamAlertState();
 
 public:
+	// ---------------------------------------------------------------------
+	// Wreck state for LATE JOINERS. The Blueprint destroys a tank with the MC_Explode multicast, and a
+	// multicast reaches only the clients connected at that moment, so a player joining afterwards saw
+	// every earlier wreck as a live tank. bWrecked is the replicated STATE; the Blueprint keeps the
+	// visuals: its ReceiveApplyWreckState event holds the lasting part (Destroyed, wreck mesh, flames,
+	// hidden lights...) and MC_Explode calls it after the one-shot explosion and sounds.
+	// ---------------------------------------------------------------------
+
+	// Server only. Call where the Blueprint sets Destroyed on a kill (Event AnyDamage).
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Tank Simulation|Damage")
+	void MarkWrecked();
+
+	UFUNCTION(BlueprintPure, Category = "Tank Simulation|Damage")
+	bool IsWrecked() const { return bWrecked; }
+
+	// The lasting wreck state, implemented in the master Blueprint. Called by MC_Explode on every machine
+	// connected at the kill, and from OnRep_Wrecked on a machine that missed it. Must be idempotent and
+	// must hold NO one-shot effects (no explosion, no impact sound) - a late joiner would replay them.
+	UFUNCTION(BlueprintImplementableEvent, BlueprintCallable, Category = "Tank Simulation|Damage")
+	void ReceiveApplyWreckState();
+
+protected:
+	UPROPERTY(ReplicatedUsing = OnRep_Wrecked, BlueprintReadOnly, Category = "Tank Simulation|Damage")
+	bool bWrecked = false;
+
+	UFUNCTION()
+	void OnRep_Wrecked();
+
+public:
 
 private:
 	double LastInteriorLogTime = 0.0;

@@ -1,5 +1,8 @@
 #include "Tank/TSTankCommanderComponent.h"
 
+#include "EngineUtils.h"
+#include "Tank/TSTankAIComponent.h"
+
 #include "Core/TSGameState.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
@@ -109,6 +112,35 @@ void UTSTankCommanderComponent::RebuildIntel()
 		Contact.TeamId = Entry.TeamId;
 		Contact.bHostile = bHostile;
 		Contact.bIsSelf = bSelf;
+		NewIntel.Contacts.Add(Contact);
+
+		NewIntel.TankPlacements.Add(Contact.Location);
+		if (bHostile)
+		{
+			NewIntel.KnownEnemyPositions.Add(Contact.Location);
+		}
+	}
+
+	// AI-crewed tanks are not team entries in the GameState, so add them here. Destroyed ones drop
+	// off the scope, like a crewed tank whose team has left.
+	for (TActorIterator<APawn> It(GetWorld()); It; ++It)
+	{
+		APawn* AITank = *It;
+		const UTSTankAIComponent* AI = AITank->FindComponentByClass<UTSTankAIComponent>();
+		if (!AI || AITank == OwnTank || UTSTankAIComponent::IsTankDestroyed(AITank))
+		{
+			continue;
+		}
+
+		const bool bHostile = UTSTankAIComponent::AreHostile(OwnTank, AITank);
+
+		FTSRadarContact Contact;
+		Contact.ContactId = static_cast<int32>(AITank->GetUniqueID());
+		Contact.Location = FVector_NetQuantize(AITank->GetActorLocation());
+		Contact.Heading = AITank->GetActorRotation().Yaw;
+		Contact.TeamId = AI->Team;
+		Contact.bHostile = bHostile;
+		Contact.bIsSelf = false;
 		NewIntel.Contacts.Add(Contact);
 
 		NewIntel.TankPlacements.Add(Contact.Location);

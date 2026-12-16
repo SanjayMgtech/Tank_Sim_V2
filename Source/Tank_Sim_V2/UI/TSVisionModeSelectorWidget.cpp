@@ -8,6 +8,7 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "GameFramework/PlayerController.h"
+#include "Player/TSTankPlayerController.h"
 #include "Player/TSTankPlayerState.h"
 #include "Tank/TSTankControllerBase.h"
 #include "UI/TSRoleDebugRowWidget.h"
@@ -19,15 +20,12 @@ UTSVisionModeSelectorWidget::UTSVisionModeSelectorWidget(const FObjectInitialize
 	SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 }
 
-UTextBlock* UTSVisionModeSelectorWidget::MakeText(const FString& Text, int32 InFontSize, const FLinearColor& Colour)
+UTextBlock* UTSVisionModeSelectorWidget::MakeText(const FString& Text, int32 InFontSize, bool bBold, const FLinearColor& Colour, int32 LetterSpacing)
 {
 	UTextBlock* Block = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
 	Block->SetText(FText::FromString(Text));
 	Block->SetColorAndOpacity(FSlateColor(Colour));
-
-	FSlateFontInfo Font = Block->GetFont();
-	Font.Size = InFontSize;
-	Block->SetFont(Font);
+	TSLobbyConsoleUI::SetFont(Block, InFontSize, bBold, LetterSpacing);
 	return Block;
 }
 
@@ -38,7 +36,7 @@ UButton* UTSVisionModeSelectorWidget::MakeOptionButton(const FString& Label)
 	// A focusable button steals keyboard focus on click and swallows gameplay keys afterwards.
 	UTSRoleDebugRowWidget::MakeButtonNonFocusable(Button);
 
-	UTextBlock* Text = MakeText(Label, FontSize, FLinearColor::White);
+	UTextBlock* Text = MakeText(Label, FontSize - 3, true, Style.TextColor, 60);
 	Text->SetJustification(ETextJustify::Center);
 	Button->SetContent(Text);
 	return Button;
@@ -46,12 +44,19 @@ UButton* UTSVisionModeSelectorWidget::MakeOptionButton(const FString& Label)
 
 TSharedRef<SWidget> UTSVisionModeSelectorWidget::RebuildWidget()
 {
+	// The house look - fetched for an authored tree too, whose buttons RefreshHighlight tints.
+	if (const ATSTankPlayerController* PC = Cast<ATSTankPlayerController>(GetOwningPlayer()))
+	{
+		Style = PC->GetLobbyConsoleStyle();
+	}
+	PaintedMode = -1;
+
 	if (WidgetTree && !WidgetTree->RootWidget)
 	{
 		UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("Column"));
 		WidgetTree->RootWidget = Column;
 
-		HeaderText = MakeText(HeaderLabel.ToString(), FontSize - 2, FLinearColor(0.72f, 0.78f, 0.80f, 1.f));
+		HeaderText = MakeText(HeaderLabel.ToString().ToUpper(), FontSize - 3, true, Style.AccentColor, 150);
 		Column->AddChildToVerticalBox(HeaderText);
 
 		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("Options"));
@@ -144,11 +149,17 @@ void UTSVisionModeSelectorWidget::NativeTick(const FGeometry& MyGeometry, float 
 void UTSVisionModeSelectorWidget::RefreshHighlight()
 {
 	const ETSVisionMode Current = GetSelectedVisionMode();
+	if (PaintedMode == static_cast<int32>(Current))
+	{
+		return;
+	}
+	PaintedMode = static_cast<int32>(Current);
 	auto Paint = [this](UButton* Button, bool bSelected)
 	{
 		if (Button)
 		{
-			Button->SetBackgroundColor(bSelected ? SelectedColour : IdleColour);
+			// The CURRENT mode is green, as the console marks a player's current seat.
+			TSLobbyConsoleUI::ApplyButtonColor(Button, bSelected ? Style.ButtonSelectedColor : Style.ButtonIdleColor, Style);
 		}
 	};
 

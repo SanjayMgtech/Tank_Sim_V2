@@ -25,6 +25,10 @@ public:
 	// the Blueprint via ITSTankInterface::BP_SetDriveInput. Returns false if denied.
 	bool TryApplyDriveInput(ATSTankPlayerState* Requester, float Throttle, float Steering);
 
+	// Server only, NO crew check: for a tank driven by UTSTankAIComponent, which has no PlayerState
+	// to validate. Never call this from anything a client can reach.
+	void ApplyDriveInputAuthority(float Throttle, float Steering);
+
 	// X is throttle, Y is steering. Replicated, so this reads the same on every machine - which is
 	// what lets the interior driver animation match on a remote client instead of only on the
 	// driver's own screen.

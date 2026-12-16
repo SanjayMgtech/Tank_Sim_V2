@@ -23,12 +23,6 @@ namespace
 {
 	const TArray<ETSTeamId> PanelTeams = { ETSTeamId::TeamA, ETSTeamId::TeamB, ETSTeamId::TeamC, ETSTeamId::TeamD };
 
-	const FLinearColor SelectionIdle(0.10f, 0.10f, 0.12f, 0.90f);
-	const FLinearColor SelectionOn(0.62f, 0.32f, 0.10f, 0.95f);
-	const FLinearColor HostPanelBackground(0.02f, 0.03f, 0.04f, 0.80f);
-	const FLinearColor HostLabelColour(0.74f, 0.80f, 0.82f, 1.f);
-	const FLinearColor HostDimColour(0.45f, 0.47f, 0.50f, 1.f);
-	const FLinearColor HostLiveColour(0.35f, 0.95f, 0.45f, 1.f);
 }
 
 UTSHostVoicePanelWidget::UTSHostVoicePanelWidget(const FObjectInitializer& ObjectInitializer)
@@ -37,15 +31,12 @@ UTSHostVoicePanelWidget::UTSHostVoicePanelWidget(const FObjectInitializer& Objec
 	SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 }
 
-UTextBlock* UTSHostVoicePanelWidget::MakeText(const FString& Text, int32 InFontSize, const FLinearColor& Colour)
+UTextBlock* UTSHostVoicePanelWidget::MakeText(const FString& Text, int32 InFontSize, bool bBold, const FLinearColor& Colour, int32 LetterSpacing)
 {
 	UTextBlock* Block = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
 	Block->SetText(FText::FromString(Text));
 	Block->SetColorAndOpacity(FSlateColor(Colour));
-
-	FSlateFontInfo Font = Block->GetFont();
-	Font.Size = InFontSize;
-	Block->SetFont(Font);
+	TSLobbyConsoleUI::SetFont(Block, InFontSize, bBold, LetterSpacing);
 	return Block;
 }
 
@@ -56,8 +47,9 @@ UButton* UTSHostVoicePanelWidget::MakeButton(const FString& Label, float MinWidt
 	// See UTSRoleDebugRowWidget: a focusable button swallows WASD under FInputModeGameAndUI once
 	// clicked, which for the host means losing free-camera movement to a radio button.
 	UTSRoleDebugRowWidget::MakeButtonNonFocusable(Button);
+	TSLobbyConsoleUI::ApplyButtonColor(Button, Style.ButtonIdleColor, Style);
 
-	UTextBlock* Text = MakeText(Label, FontSize - 1, FLinearColor::White);
+	UTextBlock* Text = MakeText(Label, Style.FontSize - 3, true, Style.TextColor, 60);
 	Text->SetJustification(ETextJustify::Center);
 	Text->SetMinDesiredWidth(MinWidth);
 	Button->SetContent(Text);
@@ -69,14 +61,21 @@ TSharedRef<SWidget> UTSHostVoicePanelWidget::RebuildWidget()
 {
 	if (WidgetTree && !WidgetTree->RootWidget)
 	{
+		// The house look: whatever the lobby console is wearing (docs/claude/ui-style.md).
+		if (const ATSTankPlayerController* PC = Cast<ATSTankPlayerController>(GetOwningPlayer()))
+		{
+			Style = PC->GetLobbyConsoleStyle();
+		}
+		const FTSLobbyConsoleStyle& S = Style;
+
 		// A CanvasPanel so the panel can be anchored to the top RIGHT. The lobby console already owns
 		// the top left, and the two overlapping would make both unreadable.
 		UCanvasPanel* Canvas = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass());
 		WidgetTree->RootWidget = Canvas;
 
 		RootBorder = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-		RootBorder->SetBrushColor(HostPanelBackground);
-		RootBorder->SetPadding(FMargin(8.f, 6.f));
+		RootBorder->SetBrush(TSLobbyConsoleUI::MakeRoundedBrush(S.PanelColor, S.CornerRadius + 4.f));
+		RootBorder->SetPadding(FMargin(0.f));
 
 		if (UCanvasPanelSlot* CanvasSlot = Cast<UCanvasPanelSlot>(Canvas->AddChild(RootBorder)))
 		{
@@ -85,19 +84,39 @@ TSharedRef<SWidget> UTSHostVoicePanelWidget::RebuildWidget()
 			CanvasSlot->SetAnchors(FAnchors(1.f, 0.f, 1.f, 0.f));
 			CanvasSlot->SetAlignment(FVector2D(0.f, 0.f));
 			CanvasSlot->SetPosition(ScreenPosition);
-			CanvasSlot->SetSize(FVector2D(PanelWidth, 0.f));
 			CanvasSlot->SetAutoSize(true);
 		}
 
-		UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-		RootBorder->AddChild(Column);
+		USizeBox* PanelSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+		PanelSize->SetWidthOverride(PanelWidth);
+		RootBorder->SetContent(PanelSize);
 
-		// Header row: title on the left, the host's own TX lamp on the right.
+		UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+		PanelSize->AddChild(Column);
+
+		// ---- Header bar: accent bar, title, the host's own TX lamp ------------------------------
+		UBorder* Header = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+		Header->SetBrush(TSLobbyConsoleUI::MakeRoundedBrush(S.HeaderColor, S.CornerRadius + 4.f));
+		Header->SetPadding(FMargin(16.f, 12.f));
+		Column->AddChildToVerticalBox(Header);
 		{
 			UHorizontalBox* HeaderRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+			Header->SetContent(HeaderRow);
 
-			HeaderText = MakeText(TEXT("COMMAND NET"), FontSize, HostLabelColour);
-			if (UHorizontalBoxSlot* BoxSlot = Cast<UHorizontalBoxSlot>(HeaderRow->AddChildToHorizontalBox(HeaderText)))
+			USizeBox* AccentSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+			AccentSize->SetWidthOverride(4.f);
+			AccentSize->SetHeightOverride(S.TitleFontSize + 6.f);
+			UBorder* Accent = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+			Accent->SetBrush(TSLobbyConsoleUI::MakeRoundedBrush(S.AccentColor, 2.f));
+			AccentSize->AddChild(Accent);
+			if (UHorizontalBoxSlot* BoxSlot = HeaderRow->AddChildToHorizontalBox(AccentSize))
+			{
+				BoxSlot->SetVerticalAlignment(VAlign_Center);
+				BoxSlot->SetPadding(FMargin(0.f, 0.f, 10.f, 0.f));
+			}
+
+			HeaderText = MakeText(TEXT("COMMAND NET"), S.TitleFontSize, true, S.TextColor, 80);
+			if (UHorizontalBoxSlot* BoxSlot = HeaderRow->AddChildToHorizontalBox(HeaderText))
 			{
 				BoxSlot->SetVerticalAlignment(VAlign_Center);
 				BoxSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
@@ -112,13 +131,28 @@ TSharedRef<SWidget> UTSHostVoicePanelWidget::RebuildWidget()
 			// shown per commander, on their own row, which is more useful than one merged lamp.
 			SelfIndicator->bShowReceive = false;
 			IndicatorBox->AddChild(SelfIndicator);
-
-			HeaderRow->AddChildToHorizontalBox(IndicatorBox);
-			Column->AddChildToVerticalBox(HeaderRow);
+			if (UHorizontalBoxSlot* BoxSlot = HeaderRow->AddChildToHorizontalBox(IndicatorBox))
+			{
+				BoxSlot->SetVerticalAlignment(VAlign_Center);
+			}
 		}
 
+		UTextBlock* Section = MakeText(TEXT("TEAM COMMANDERS"), S.FontSize - 1, true, S.AccentColor, 150);
+		if (UVerticalBoxSlot* ColumnSlot = Column->AddChildToVerticalBox(Section))
+		{
+			ColumnSlot->SetPadding(FMargin(16.f, 14.f, 16.f, 6.f));
+		}
+
+		// One card holds the rows, like a team card on the console.
+		UBorder* Card = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+		Card->SetBrush(TSLobbyConsoleUI::MakeRoundedBrush(S.CardColor, S.CornerRadius));
+		Card->SetPadding(FMargin(12.f, 8.f, 12.f, 10.f));
+		if (UVerticalBoxSlot* ColumnSlot = Column->AddChildToVerticalBox(Card))
+		{
+			ColumnSlot->SetPadding(FMargin(16.f, 0.f));
+		}
 		RowsBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-		Column->AddChildToVerticalBox(RowsBox);
+		Card->SetContent(RowsBox);
 
 		const int32 RowCount = FMath::Clamp(NumTeamRows, 1, PanelTeams.Num());
 		TeamButtons.Reset();
@@ -129,15 +163,18 @@ TSharedRef<SWidget> UTSHostVoicePanelWidget::RebuildWidget()
 		{
 			UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 
-			UButton* Button = MakeButton(UTSTypeUtils::TeamIdToString(PanelTeams[Index]), 62.f);
+			UButton* Button = MakeButton(UTSTypeUtils::TeamIdToString(PanelTeams[Index]).ToUpper(), 72.f);
 			TeamButtons.Add(Button);
-			Row->AddChildToHorizontalBox(Button);
-
-			UTextBlock* Label = MakeText(TEXT(""), FontSize - 1, HostDimColour);
-			TeamLabels.Add(Label);
-			if (UHorizontalBoxSlot* BoxSlot = Cast<UHorizontalBoxSlot>(Row->AddChildToHorizontalBox(Label)))
+			if (UHorizontalBoxSlot* BoxSlot = Row->AddChildToHorizontalBox(Button))
 			{
-				BoxSlot->SetPadding(FMargin(6.f, 0.f));
+				BoxSlot->SetVerticalAlignment(VAlign_Center);
+			}
+
+			UTextBlock* Label = MakeText(TEXT(""), S.FontSize, false, S.MutedTextColor);
+			TeamLabels.Add(Label);
+			if (UHorizontalBoxSlot* BoxSlot = Row->AddChildToHorizontalBox(Label))
+			{
+				BoxSlot->SetPadding(FMargin(10.f, 0.f, 6.f, 0.f));
 				BoxSlot->SetVerticalAlignment(VAlign_Center);
 				BoxSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 			}
@@ -154,15 +191,21 @@ TSharedRef<SWidget> UTSHostVoicePanelWidget::RebuildWidget()
 			TeamIndicators.Add(Indicator);
 			IndicatorBox->AddChild(Indicator);
 
-			if (UHorizontalBoxSlot* BoxSlot = Cast<UHorizontalBoxSlot>(Row->AddChildToHorizontalBox(IndicatorBox)))
+			if (UHorizontalBoxSlot* BoxSlot = Row->AddChildToHorizontalBox(IndicatorBox))
 			{
 				BoxSlot->SetVerticalAlignment(VAlign_Center);
 			}
 
-			if (UVerticalBoxSlot* ColumnSlot = Cast<UVerticalBoxSlot>(RowsBox->AddChildToVerticalBox(Row)))
+			if (UVerticalBoxSlot* ColumnSlot = RowsBox->AddChildToVerticalBox(Row))
 			{
 				ColumnSlot->SetPadding(FMargin(0.f, 2.f));
 			}
+		}
+
+		for (int32 Index = 0; Index < TeamButtons.Num(); ++Index)
+		{
+			Hints.Add(TeamButtons[Index], FString::Printf(TEXT("Talk to the %s commander: tick one or several teams, then hold the talk key"),
+				*UTSTypeUtils::TeamIdToString(PanelTeams[Index])));
 		}
 
 		// UButton::OnClicked carries no payload, so each team gets its own handler.
@@ -178,23 +221,33 @@ TSharedRef<SWidget> UTSHostVoicePanelWidget::RebuildWidget()
 
 			SelectAllButton = MakeButton(TEXT("ALL"), 52.f);
 			SelectAllButton->OnClicked.AddUniqueDynamic(this, &UTSHostVoicePanelWidget::OnSelectAllClicked);
-			ActionRow->AddChildToHorizontalBox(SelectAllButton);
+			Hints.Add(SelectAllButton, TEXT("Address every team commander at once"));
+			if (UHorizontalBoxSlot* BoxSlot = ActionRow->AddChildToHorizontalBox(SelectAllButton))
+			{
+				BoxSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+			}
 
 			ClearButton = MakeButton(TEXT("NONE"), 52.f);
 			ClearButton->OnClicked.AddUniqueDynamic(this, &UTSHostVoicePanelWidget::OnClearClicked);
-			if (UHorizontalBoxSlot* BoxSlot = Cast<UHorizontalBoxSlot>(ActionRow->AddChildToHorizontalBox(ClearButton)))
+			Hints.Add(ClearButton, TEXT("Address nobody - the talk key then sends to no one"));
+			if (UHorizontalBoxSlot* BoxSlot = ActionRow->AddChildToHorizontalBox(ClearButton))
 			{
-				BoxSlot->SetPadding(FMargin(4.f, 0.f, 0.f, 0.f));
+				BoxSlot->SetPadding(FMargin(3.f, 0.f, 0.f, 0.f));
+				BoxSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 			}
 
-			if (UVerticalBoxSlot* ColumnSlot = Cast<UVerticalBoxSlot>(Column->AddChildToVerticalBox(ActionRow)))
+			if (UVerticalBoxSlot* ColumnSlot = Column->AddChildToVerticalBox(ActionRow))
 			{
-				ColumnSlot->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
+				ColumnSlot->SetPadding(FMargin(16.f, 8.f, 16.f, 0.f));
 			}
 		}
 
-		FooterText = MakeText(TEXT(""), FontSize - 2, HostDimColour);
-		Column->AddChildToVerticalBox(FooterText);
+		FooterText = MakeText(TEXT(""), S.FontSize - 1, false, S.MutedTextColor);
+		FooterText->SetAutoWrapText(true);
+		if (UVerticalBoxSlot* ColumnSlot = Column->AddChildToVerticalBox(FooterText))
+		{
+			ColumnSlot->SetPadding(FMargin(16.f, 8.f, 16.f, 14.f));
+		}
 	}
 
 	return Super::RebuildWidget();
@@ -261,13 +314,8 @@ void UTSHostVoicePanelWidget::StyleSelectionButton(UButton* Button, bool bSelect
 		return;
 	}
 
-	const FLinearColor Tint = bSelected ? SelectionOn : SelectionIdle;
-
-	FButtonStyle Style = Button->GetStyle();
-	Style.Normal.TintColor = FSlateColor(Tint);
-	Style.Hovered.TintColor = FSlateColor(Tint * 1.7f);
-	Style.Pressed.TintColor = FSlateColor(SelectionOn);
-	Button->SetStyle(Style);
+	// A ticked team is the CURRENT choice: green, as the console marks a player's current seat.
+	TSLobbyConsoleUI::ApplyButtonColor(Button, bSelected ? Style.ButtonSelectedColor : Style.ButtonIdleColor, Style);
 }
 
 void UTSHostVoicePanelWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
@@ -315,7 +363,7 @@ void UTSHostVoicePanelWidget::RefreshPanel()
 		if (TeamLabels.IsValidIndex(Index) && TeamLabels[Index])
 		{
 			FString RowText;
-			FLinearColor RowColour = HostDimColour;
+			FLinearColor RowColour = Style.MutedTextColor;
 
 			if (!Commander)
 			{
@@ -323,8 +371,8 @@ void UTSHostVoicePanelWidget::RefreshPanel()
 			}
 			else if (bCommanderCalling)
 			{
-				RowText = Commander->GetPlayerName() + TEXT(" - calling");
-				RowColour = HostLiveColour;
+				RowText = Commander->GetPlayerName() + TEXT("  \u00B7  CALLING");
+				RowColour = Style.ButtonSelectedColor * 1.6f;
 			}
 			else
 			{
@@ -332,10 +380,10 @@ void UTSHostVoicePanelWidget::RefreshPanel()
 				// the host (the host outranks the channel selector), but is listening to their tank
 				// and may not answer straight away. That is worth knowing before wondering why.
 				const bool bOnCommandNet = Commander->GetVoiceChannel() == ETSVoiceChannel::Command;
-				RowText = FString::Printf(TEXT("%s - on %s"),
+				RowText = FString::Printf(TEXT("%s  \u00B7  on %s"),
 					*Commander->GetPlayerName(),
 					bOnCommandNet ? TEXT("command") : TEXT("crew"));
-				RowColour = bOnCommandNet ? HostLabelColour : HostDimColour;
+				RowColour = bOnCommandNet ? Style.TextColor : Style.MutedTextColor;
 			}
 
 			TeamLabels[Index]->SetText(FText::FromString(RowText));
@@ -350,6 +398,40 @@ void UTSHostVoicePanelWidget::RefreshPanel()
 			? FString::Printf(TEXT("select a team, then hold %s to talk"), *KeyName)
 			: FString::Printf(TEXT("hold %s to talk to %d commander%s"), *KeyName, SelectedCount, SelectedCount == 1 ? TEXT("") : TEXT("s"))));
 	}
+}
+
+UWidget* UTSHostVoicePanelWidget::GetDrawerContent() const
+{
+	return RootBorder;
+}
+
+FString UTSHostVoicePanelWidget::GetHoveredHint() const
+{
+	for (const TPair<TObjectPtr<UWidget>, FString>& Hint : Hints)
+	{
+		if (Hint.Key && Hint.Key->IsHovered())
+		{
+			return Hint.Value;
+		}
+	}
+	return FString();
+}
+
+int32 UTSHostVoicePanelWidget::GetCallingCount() const
+{
+	const UTSVoiceRouterSubsystem* Router = UTSVoiceRouterSubsystem::Get(this);
+	int32 Calling = 0;
+	for (int32 Index = 0; Router && Index < FMath::Clamp(NumTeamRows, 1, PanelTeams.Num()); ++Index)
+	{
+		Calling += Router->IsTeamCommanderTransmitting(PanelTeams[Index]) ? 1 : 0;
+	}
+	return Calling;
+}
+
+int32 UTSHostVoicePanelWidget::GetAddressedCount() const
+{
+	const ATSTankPlayerState* PlayerState = GetOwningTankPlayerState();
+	return PlayerState ? PlayerState->GetCommandVoiceTargets().Num() : 0;
 }
 
 FString UTSHostVoicePanelWidget::BuildPanelDebugString() const
