@@ -3,6 +3,40 @@
 #include "GameFramework/PlayerController.h"
 #include "Player/TSTankPlayerState.h"
 #include "Player/TSVRModeLibrary.h"
+#include "Components/SceneComponent.h"
+#include "Engine/GameInstance.h"
+#include "UI/TSUISubsystem.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogTSVRPawn, Log, All);
+
+const FName ATSVRPawn::HideOnMenuMapTag(TEXT("HideOnMenuMap"));
+
+void ATSVRPawn::BeginPlay()
+{
+	Super::BeginPlay();
+
+	const UGameInstance* GameInstance = GetGameInstance();
+	const UTSUISubsystem* UI = GameInstance ? GameInstance->GetSubsystem<UTSUISubsystem>() : nullptr;
+	if (!UI || !UI->IsCurrentMapMenuMap())
+	{
+		return;
+	}
+
+	const TArray<UActorComponent*> Tagged = GetComponentsByTag(USceneComponent::StaticClass(), HideOnMenuMapTag);
+	if (Tagged.IsEmpty())
+	{
+		UE_LOG(LogTSVRPawn, Warning,
+			TEXT("%s: menu map, but no component is tagged '%s' - nothing hidden. Tag the components to hide in the Blueprint's Components panel."),
+			*GetName(), *HideOnMenuMapTag.ToString());
+		return;
+	}
+	for (UActorComponent* Component : Tagged)
+	{
+		CastChecked<USceneComponent>(Component)->SetHiddenInGame(true, /*bPropagateToChildren*/ true);
+	}
+	UE_LOG(LogTSVRPawn, Log, TEXT("%s: menu map - hid %d component(s) tagged '%s'."),
+		*GetName(), Tagged.Num(), *HideOnMenuMapTag.ToString());
+}
 
 bool ATSVRPawn::IsVRCrewMode() const
 {

@@ -38,7 +38,15 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|VR")
 	TEnumAsByte<EHMDTrackingOrigin::Type> VRTrackingOrigin = EHMDTrackingOrigin::Local;
 
+	// Component tag: any scene component on this pawn carrying it is hidden (with its children) on a
+	// menu map. Set in the Blueprint's Components panel - which components is Blueprint data.
+	static const FName HideOnMenuMapTag;
+
 protected:
+	// Hides the HideOnMenuMapTag components when this level is a menu map. Once, not on tick: a
+	// level change destroys and respawns the pawn, so BeginPlay sees every map.
+	virtual void BeginPlay() override;
+
 	// Switches stereo ON, but only when this player has actually been ASSIGNED VR. Possessing this
 	// pawn is not on its own permission to take over the viewport: a lone crew Blueprint configured
 	// for both modes is possessed in Desktop mode too, and a host handed a crew pawn by a test flag
