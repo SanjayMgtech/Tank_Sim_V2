@@ -1,5 +1,5 @@
 // Editor-only: when Play-In-Editor opens 2 or more instances in their own windows, tile those windows
-// side by side across the primary monitor's work area (2 = left/right halves, N = N equal columns).
+// across the primary monitor's work area: 2 = left/right halves, 4 = 2x2 grid, other N = N equal columns.
 //
 // Runs once per PIE start (one deferred ticker callback, then it unregisters) - nothing runs per frame.
 // Single-window PIE and in-viewport PIE are left alone. Only in-process instances can be moved: with
@@ -57,6 +57,10 @@ namespace TSPIEWindowTiler
 		const int32 AreaHeight = WorkArea.Bottom - WorkArea.Top;
 		const int32 Count = Windows.Num();
 
+		// 4 windows = 2x2 grid (left-to-right, then top-to-bottom); any other count = one row of columns.
+		const int32 Cols = (Count == 4) ? 2 : Count;
+		const int32 Rows = (Count == 4) ? 2 : 1;
+
 		for (int32 Index = 0; Index < Count; ++Index)
 		{
 			const TSharedRef<SWindow>& Window = Windows[Index].Value;
@@ -64,14 +68,18 @@ namespace TSPIEWindowTiler
 			{
 				Window->Restore();
 			}
-			// Integer column edges so the columns cover the work area exactly with no gaps.
-			const int32 Left = WorkArea.Left + AreaWidth * Index / Count;
-			const int32 Right = WorkArea.Left + AreaWidth * (Index + 1) / Count;
+			const int32 Col = Index % Cols;
+			const int32 Row = Index / Cols;
+			// Integer cell edges so the cells cover the work area exactly with no gaps.
+			const int32 Left = WorkArea.Left + AreaWidth * Col / Cols;
+			const int32 Right = WorkArea.Left + AreaWidth * (Col + 1) / Cols;
+			const int32 Top = WorkArea.Top + AreaHeight * Row / Rows;
+			const int32 Bottom = WorkArea.Top + AreaHeight * (Row + 1) / Rows;
 			// ReshapeWindow takes the outer window size (title bar and border included).
-			Window->ReshapeWindow(FVector2D(Left, WorkArea.Top), FVector2D(Right - Left, AreaHeight));
+			Window->ReshapeWindow(FVector2D(Left, Top), FVector2D(Right - Left, Bottom - Top));
 		}
 
-		UE_LOG(LogTankSim, Log, TEXT("PIE window tiler: arranged %d PIE windows into equal columns."), Count);
+		UE_LOG(LogTankSim, Log, TEXT("PIE window tiler: arranged %d PIE windows into a %dx%d grid."), Count, Cols, Rows);
 	}
 
 	static void OnPostPIEStarted(bool bIsSimulating)
