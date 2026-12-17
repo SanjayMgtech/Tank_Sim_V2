@@ -466,3 +466,24 @@ rolling back is that one component property.**
 - Runtime: the AnimBP poses the new mesh (levers sit at the animated rest, ~20deg off bind pose); GunnerSeat
   0.00cm from `b_UpperSocket`; `TankSim.*` 13/13. Owed a headset look: overall brightness (if it reads too
   dark, the BaseColor may already contain AO - drop the ORM.R -> AO link in `M_InteriorBaked`).
+
+---
+
+## 🌊 Tank in UIWS water - splashes, ripples, slower (2026-12-17)
+UIWS (Unified Interactive Water System) is a **gitignored** code plugin in `Plugins/UIWS`; copy it by hand to
+other PCs. WarZone has one pond (`UIWS_Pond` + the required `UIWS_Manager`, Outliner folder `Water`).
+- **Ripples** = UIWS's own `UIWSInteractor` component on the tank. It turns on CustomDepth (stencil 1) on every
+  mesh of the owner while it moves faster than 50 cm/s; the water body's capture draws ripples from that.
+  The sim window is centred on **player pawn 0**, which is fine because crew pawns ride the tank, but a tank
+  far from the local player gets no ripples (splashes still show).
+- **Splashes + speed** = `UTSTankWaterComponent` (`Tank/TSTankWaterComponent.*`). Every `CheckInterval` it
+  traces down (Visibility) at the four track corners; a first hit on a `UIWSWaterBody` means wading. While
+  moving it calls `SplashAtlocation` on the bow pair (stern at `TrailingSplashFraction`), and on entering water
+  scales the Blueprint's `MaxSpeedKMH` by `WaterSpeedMultiplier` (restored on exit/EndPlay). Runs on every
+  machine, so the cap holds wherever `ThrottleControl` runs; no replication needed.
+- **UIWS is reached by reflection only** (class path `/Script/UIWS.UIWSWaterBody`, function name) - the game
+  module does NOT depend on the plugin, so a clone without it still builds; the component logs and disables.
+- `SplashStrengthScale` (3) makes splashes tank-sized: UIWS lerps its effect scale 0.3..0.8 by strength and the
+  lerp extrapolates. Only `BP_T90_Controller_Chaos` has the two components so far; add the same pair to other
+  tank Blueprints (or the master) to extend it.
+- Built and compiled; **not yet seen in play** - looks and feel owed a human run.
