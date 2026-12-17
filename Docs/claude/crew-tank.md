@@ -260,6 +260,13 @@ then `CrewViewCaptureHz`, then the show flags (`bApplyCrewViewPerformanceDefault
 `PrimitiveRenderMode` is still `PRM_LegacySceneCapture` on these components — `PRM_RenderScenePrimitives`
 is generally the faster UE5 path and is worth measuring.
 
+**A station capture never sees its own tank (2026-12-17).** `HideOwnTankFromCapture` runs when a capture
+is switched on and adds the tank actor plus every actor attached to it (recursive: weapon actors, seated
+crew pawns) to that capture's `HiddenActors`. By actor INSTANCE, never by mesh - with several T-90s in a
+map, hiding by mesh would hide them all. Lives on `ATSTankControllerBase`, so every tank Blueprint gets it.
+It removes only what it added last time, so other `HiddenActors` entries are left alone. Side effect: the
+Gunner's sight no longer shows its own barrel.
+
 A capture can be made to ride the turret with no code at all: add its component name to
 `TurretMountedSeatComponents`, which attaches any named scene component to the turret socket at
 BeginPlay. As it stands both captures sit on the hull, so the Gunner's sight does not traverse.
