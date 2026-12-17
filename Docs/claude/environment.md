@@ -40,3 +40,9 @@ and finds the weather presets with the Asset Registry. Last run: ~796 settings, 
 Host on WarZone: open ENVIRONMENT (4), drag the time, change weather (and a client sees it), change a
 few settings in different categories (some need their group's refresh to show), late-join client gets
 the current state. Nothing here has been run in PIE.
+
+## ⚠ Monolith `set_widget_property` raw_mode writes colours as transparent black
+Setting `SliderBarColor`, `WidgetStyle.TextStyle.ColorAndOpacity` etc. with `raw_mode` reported success
+and stored `(0,0,0,0)` - the value boxes showed black text and the sliders vanished. Colours on these
+widgets were set again from Python (`set_editor_property` on the `WidgetTree.<name>` template, then
+compile + save) and read back. Read back any colour set through MCP; `set_text` / `set_brush` are fine.
