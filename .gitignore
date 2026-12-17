@@ -76,6 +76,7 @@ DerivedDataCache/*
 *.sqlite
 *.json
 /Plugins/Monolith
+/Plugins/UIWS
 *.pyc
 *.py
 /Content/YI_TankCollection/Textures
