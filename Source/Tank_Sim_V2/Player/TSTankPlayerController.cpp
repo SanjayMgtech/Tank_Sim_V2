@@ -1270,7 +1270,8 @@ void ATSTankPlayerController::BeginPlay()
 		const bool bAnyAutoOption = GetWorld()
 			&& (!FString(GetWorld()->URL.GetOption(TEXT("TSAutoTeam="), TEXT(""))).IsEmpty()
 				|| !FString(GetWorld()->URL.GetOption(TEXT("TSAutoPlayMode="), TEXT(""))).IsEmpty()
-				|| !FString(GetWorld()->URL.GetOption(TEXT("TSAutoVoiceChannel="), TEXT(""))).IsEmpty());
+				|| !FString(GetWorld()->URL.GetOption(TEXT("TSAutoVoiceChannel="), TEXT(""))).IsEmpty()
+				|| !FString(GetWorld()->URL.GetOption(TEXT("TSAutoName="), TEXT(""))).IsEmpty());
 		if (bAnyAutoOption)
 		{
 			GetWorldTimerManager().SetTimer(AutoAssignTimerHandle, this, &ATSTankPlayerController::TickAutoAssign, 1.5f, true, 1.5f);
@@ -1313,6 +1314,17 @@ void ATSTankPlayerController::TickAutoAssign()
 	switch (AutoAssignStage++)
 	{
 	case 0:
+		// TSAutoName=<call sign>: an unattended player normally arrives under its machine name, because
+		// the engine replaces any ?Name= on the connect URL with the login nickname, and only the menu's
+		// login box sets that. SetName goes through ServerChangeName, the engine's own rename path.
+		{
+			const FString AutoName = FString(World->URL.GetOption(TEXT("TSAutoName="), TEXT("")));
+			if (!AutoName.IsEmpty())
+			{
+				UE_LOG(LogTankSim, Log, TEXT("TSAuto: renaming this player to '%s'"), *AutoName);
+				SetName(AutoName);
+			}
+		}
 		// FIRST, before team or role. The play mode decides WHICH crew pawn is spawned and
 		// possessed, so setting it later would seat the player in one pawn and then swap it.
 		if (!AutoPlayMode.IsEmpty()) { TSPlayMode(AutoPlayMode); }
