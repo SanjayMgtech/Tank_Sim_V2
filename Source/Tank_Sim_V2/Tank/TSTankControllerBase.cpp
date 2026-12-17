@@ -568,6 +568,40 @@ void ATSTankControllerBase::ConfigureCrewViewCapture(USceneCaptureComponent2D* C
 	Capture->ShowFlags.SetEyeAdaptation(false);
 }
 
+void ATSTankControllerBase::HideOwnTankFromCapture(ETSCrewRole InCrewRole, USceneCaptureComponent2D* Capture)
+{
+	if (!Capture)
+	{
+		return;
+	}
+
+	// Drop what the last refresh added, and only that - anything else in HiddenActors belongs to
+	// whoever put it there.
+	TArray<TWeakObjectPtr<AActor>>& Added = SelfHiddenCaptureActors.FindOrAdd(InCrewRole);
+	Capture->HiddenActors.RemoveAll([&Added](const TObjectPtr<AActor>& Hidden)
+	{
+		return !Hidden || Added.Contains(Hidden.Get());
+	});
+	Added.Reset();
+
+	// Per actor INSTANCE: hiding by mesh would hide every other tank using the same mesh too.
+	TArray<AActor*> OwnActors;
+	GetAttachedActors(OwnActors, /*bResetArray*/ true, /*bRecursivelyIncludeAttachedActors*/ true);
+	OwnActors.Add(this);
+
+	for (AActor* OwnActor : OwnActors)
+	{
+		if (OwnActor && !Capture->HiddenActors.Contains(OwnActor))
+		{
+			Capture->HiddenActors.Add(OwnActor);
+			Added.Add(OwnActor);
+		}
+	}
+
+	UE_LOG(LogTankSim, Log, TEXT("[Tank] %s: %s capture hides its own tank (%d actor(s))."),
+		*GetName(), *Capture->GetName(), Added.Num());
+}
+
 void ATSTankControllerBase::SetCrewViewVisionMode(ETSVisionMode NewMode)
 {
 	if (CrewViewVisionMode == NewMode)
@@ -841,6 +875,7 @@ void ATSTankControllerBase::UpdateCrewViewCapture(float InDeltaSeconds)
 			if (ActiveCrewViewCapture)
 			{
 				ConfigureCrewViewCapture(ActiveCrewViewCapture);
+				HideOwnTankFromCapture(LocalRole, ActiveCrewViewCapture);
 				ApplyVisionModeToActiveCapture();
 
 				// Draw one immediately rather than waiting out the interval, so sitting down does

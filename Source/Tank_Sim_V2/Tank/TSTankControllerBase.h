@@ -1194,6 +1194,16 @@ public:
 	// Applied once, when a capture is first switched on for a station.
 	void ConfigureCrewViewCapture(class USceneCaptureComponent2D* Capture) const;
 
+	// Hides THIS tank - the actor and everything attached to it (weapon actors, seated crew pawns) -
+	// from one station capture, so a periscope sees other tanks but never its own hull. By actor
+	// instance, not by mesh: every other tank sharing this mesh stays visible. Re-run each time the
+	// capture is switched on, so whatever attached since is included.
+	void HideOwnTankFromCapture(ETSCrewRole InCrewRole, class USceneCaptureComponent2D* Capture);
+
+	// The actors HideOwnTankFromCapture added per station, so a refresh removes exactly those and
+	// leaves anything else in HiddenActors alone. Weak: a crew pawn may be destroyed meanwhile.
+	TMap<ETSCrewRole, TArray<TWeakObjectPtr<AActor>>> SelfHiddenCaptureActors;
+
 	// One trigger pull: how long StartShooting stays held for a main-cannon shot.
 	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Weapons", meta = (ClampMin = "0.01"))
 	float MainCannonTriggerHoldSeconds = 0.15f;
