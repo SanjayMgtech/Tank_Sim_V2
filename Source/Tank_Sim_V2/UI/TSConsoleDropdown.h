@@ -17,4 +17,16 @@ public:
 	// Not focusable, for the same WASD reason as every console button
 	// (UTSRoleDebugRowWidget::MakeButtonNonFocusable).
 	void ApplyConsoleStyle(const FTSLobbyConsoleStyle& Style, int32 FontSize);
+
+	// For a dropdown placed in a Widget Blueprint: take the house look (the lobby console's live style)
+	// when it is built. Untick to style this dropdown by hand in the designer instead.
+	UPROPERTY(EditAnywhere, Category = "Console Style")
+	bool bApplyConsoleStyle = false;
+
+	// Font size with bApplyConsoleStyle; 0 = the console's FontSize - 1.
+	UPROPERTY(EditAnywhere, Category = "Console Style", meta = (EditCondition = "bApplyConsoleStyle", ClampMin = "0"))
+	int32 ConsoleFontSize = 0;
+
+protected:
+	virtual TSharedRef<SWidget> RebuildWidget() override;
 };

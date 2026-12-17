@@ -302,6 +302,7 @@ and map work goes through MCP and loads none of them: read the matching file fir
 | Commander screen | [docs/claude/commander-screen.md](docs/claude/commander-screen.md) | radar, attitude dial, vision modes |
 | Voice | [docs/claude/voice.md](docs/claude/voice.md) | voice routing, channels, voice UI |
 | AI tanks | [docs/claude/ai-tanks.md](docs/claude/ai-tanks.md) | `UTSTankAIComponent`, `ATSAITankSpawner`, AI console commands |
+| Sky, weather, environment panel | [docs/claude/environment.md](docs/claude/environment.md) | Ultra Dynamic Sky/Weather, the host ENVIRONMENT panel, `UTSEnvironmentComponent` |
 | **UI look (all widgets)** | [docs/claude/ui-style.md](docs/claude/ui-style.md) | building or changing ANY widget or panel - everything follows the CREW ASSIGNMENT console look |
 
 Add new notes to the topic file they belong to (or a new file + a row here), not to this file.

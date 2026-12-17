@@ -1,9 +1,16 @@
 #include "Core/TSGameState.h"
 
+#include "Environment/TSEnvironmentComponent.h"
+
 #include "Net/UnrealNetwork.h"
 #include "Player/TSTankPlayerState.h"
 #include "Tank/TSTankControllerBase.h"
 #include "Tank/TSTankCrewComponent.h"
+
+ATSGameState::ATSGameState()
+{
+	Environment = CreateDefaultSubobject<UTSEnvironmentComponent>(TEXT("Environment"));
+}
 
 void ATSGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {

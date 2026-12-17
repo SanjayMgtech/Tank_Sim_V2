@@ -47,7 +47,9 @@ sides. Bold for titles, regular for detail.
 
 ## Host screen layout - the dock (2026-12-16)
 The host's panels are drawers, opened and closed from one dock (`UTSHostDockWidget`) at the bottom centre:
-`[CREW 5/12] [AI TROOPS 3 TANKS] [COMMAND NET OFF] | [CLEAN HUD]`, keys **1 / 2 / 3** and **H**.
+`[CREW 5/12] [AI TROOPS 3 TANKS] [COMMAND NET OFF] [ENVIRONMENT 12:00] | [CLEAN HUD]`, keys **1 / 2 / 3 / 4** and **H**.
+- ENVIRONMENT (2026-12-17) is the one RIGHT-side drawer: it slides off the right edge and sits below COMMAND NET
+  when both are open. See [environment.md](environment.md).
 - Panels slide off their screen edge; the dock is the ONLY way back (edge tabs were tried and removed: they
   duplicated the dock and overlapped panels). CREW ASSIGNMENT and AI TROOPS share the top-left (AI beside
   the console); if they do not fit side by side, the one just opened wins.
@@ -72,6 +74,7 @@ The host's panels are drawers, opened and closed from one dock (`UTSHostDockWidg
 | `UTSRoleDebugWidget` (CREW ASSIGNMENT) | the reference |
 | `UTSHostAIPanelWidget` (AI TROOPS) | yes (2026-12-16) |
 | `UTSHostVoicePanelWidget` (COMMAND NET) | yes (2026-12-16) |
+| `UTSEnvironmentPanelWidget` (ENVIRONMENT) | yes (2026-12-17) - built in `WBP_HostEnvironmentPanel` / `WBP_EnvironmentPropertyRow` (BindWidget), not in code |
 | `UTSVoiceChannelPanelWidget` (commander RADIO) | yes (2026-12-16); a WBP-authored tree keeps its own layout but gets the button colours |
 | `UTSVisionModeSelectorWidget` | yes (2026-12-16); its `IdleColour` / `SelectedColour` properties were retired for the style |
 | `UTSDriverPanelWidget` | yes (2026-12-16); on a world-space component with no owning player it uses the C++ style defaults |

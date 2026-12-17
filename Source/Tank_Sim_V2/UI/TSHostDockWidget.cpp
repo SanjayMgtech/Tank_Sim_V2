@@ -18,6 +18,7 @@
 #include "Player/TSTankPlayerState.h"
 #include "UI/TSHostAIPanelWidget.h"
 #include "UI/TSHostVoicePanelWidget.h"
+#include "UI/TSEnvironmentPanelWidget.h"
 #include "UI/TSRoleDebugWidget.h"
 
 namespace TSHostDock
@@ -157,6 +158,10 @@ TSharedRef<SWidget> UTSHostDockWidget::RebuildWidget()
 		CommandNetButton->OnClicked.AddDynamic(this, &UTSHostDockWidget::OnCommandNetClicked);
 		AddToBar(CommandNetButton, 4.f);
 
+		EnvironmentButton = MakeDockButton(TEXT("ENVIRONMENT"), EnvironmentDot, EnvironmentStat, TEXT("Open or close the sky and weather controls  [4]  ·  the time is the time of day"));
+		EnvironmentButton->OnClicked.AddDynamic(this, &UTSHostDockWidget::OnEnvironmentClicked);
+		AddToBar(EnvironmentButton, 4.f);
+
 		USizeBox* Divider = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
 		Divider->SetWidthOverride(1.f);
 		Divider->SetHeightOverride(22.f);
@@ -190,6 +195,7 @@ UUserWidget* UTSHostDockWidget::GetPanelWidget(ETSHostPanel Panel) const
 	case ETSHostPanel::Crew:		return PC->GetLobbyConsoleWidget();
 	case ETSHostPanel::AITroops:	return PC->GetHostAIPanel();
 	case ETSHostPanel::CommandNet:	return PC->GetHostVoicePanel();
+	case ETSHostPanel::Environment:	return PC->GetHostEnvironmentPanel();
 	default:						return nullptr;
 	}
 }
@@ -214,6 +220,10 @@ UWidget* UTSHostDockWidget::GetPanelContent(ETSHostPanel Panel) const
 	{
 		return VoicePanel->GetDrawerContent();
 	}
+	if (const UTSEnvironmentPanelWidget* EnvPanel = Cast<UTSEnvironmentPanelWidget>(Widget))
+	{
+		return EnvPanel->GetDrawerContent();
+	}
 	return nullptr;
 }
 
@@ -228,6 +238,7 @@ void UTSHostDockWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTim
 		Drawers[TSHostDock::Index(ETSHostPanel::Crew)].bOpen = bCrewOpenAtStart;
 		Drawers[TSHostDock::Index(ETSHostPanel::AITroops)].bOpen = bAITroopsOpenAtStart;
 		Drawers[TSHostDock::Index(ETSHostPanel::CommandNet)].bOpen = bCommandNetOpenAtStart;
+		Drawers[TSHostDock::Index(ETSHostPanel::Environment)].bOpen = bEnvironmentOpenAtStart;
 	}
 
 	for (int32 i = 0; i < static_cast<int32>(ETSHostPanel::Count); ++i)
@@ -263,6 +274,7 @@ void UTSHostDockWidget::TickDrawer(ETSHostPanel Panel, const FGeometry& MyGeomet
 		RestoreDrawer(Panel);
 		D.Content = Content;
 		D.Offset = 0.f;
+		D.OffsetY = 0.f;
 		D.OpenRect = FBox2D(ForceInit);
 		D.bTouched = false;
 		if (Content)
@@ -283,12 +295,12 @@ void UTSHostDockWidget::TickDrawer(ETSHostPanel Panel, const FGeometry& MyGeomet
 		const FVector2D Size = Geometry.GetLocalSize() * (Geometry.Scale / FMath::Max(MyGeometry.Scale, KINDA_SMALL_NUMBER));
 		if (Size.X > 1.f)
 		{
-			const FVector2D TopLeft = MyGeometry.AbsoluteToLocal(Geometry.GetAbsolutePosition());
+			const FVector2D TopLeft = MyGeometry.AbsoluteToLocal(Geometry.GetAbsolutePosition()) - FVector2D(0.f, D.OffsetY);
 			D.OpenRect = FBox2D(TopLeft, TopLeft + Size);
 		}
 	}
 
-	const bool bRightEdge = Panel == ETSHostPanel::CommandNet;
+	const bool bRightEdge = Panel == ETSHostPanel::CommandNet || Panel == ETSHostPanel::Environment;
 	float Target = 0.f;
 	if (!D.bOpen)
 	{
@@ -302,7 +314,22 @@ void UTSHostDockWidget::TickDrawer(ETSHostPanel Panel, const FGeometry& MyGeomet
 	{
 		D.Offset = Target;
 	}
-	Content->SetRenderTranslation(FVector2D(D.Offset, 0.f));
+	// ENVIRONMENT drops below COMMAND NET while that is open (both live on the right edge).
+	float TargetY = 0.f;
+	if (Panel == ETSHostPanel::Environment && D.OpenRect.bIsValid)
+	{
+		const FDrawer& Net = Drawers[TSHostDock::Index(ETSHostPanel::CommandNet)];
+		if (Net.bOpen && Net.Content.IsValid() && Net.OpenRect.bIsValid)
+		{
+			TargetY = FMath::Max(0.f, Net.OpenRect.Max.Y + PanelGap - D.OpenRect.Min.Y);
+		}
+	}
+	D.OffsetY = FMath::FInterpTo(D.OffsetY, TargetY, InDeltaTime, SlideSpeed);
+	if (FMath::Abs(D.OffsetY - TargetY) < 0.5f)
+	{
+		D.OffsetY = TargetY;
+	}
+	Content->SetRenderTranslation(FVector2D(D.Offset, D.OffsetY));
 
 	// Gone once it is off screen (or never measured): it takes no clicks and costs no layout.
 	const bool bHidden = !D.bOpen && (D.Offset == Target);
@@ -423,6 +450,7 @@ void UTSHostDockWidget::ToggleCleanHud()
 void UTSHostDockWidget::OnCrewClicked() { TogglePanel(ETSHostPanel::Crew); }
 void UTSHostDockWidget::OnAITroopsClicked() { TogglePanel(ETSHostPanel::AITroops); }
 void UTSHostDockWidget::OnCommandNetClicked() { TogglePanel(ETSHostPanel::CommandNet); }
+void UTSHostDockWidget::OnEnvironmentClicked() { TogglePanel(ETSHostPanel::Environment); }
 void UTSHostDockWidget::OnCleanClicked() { ToggleCleanHud(); }
 
 void UTSHostDockWidget::RefreshDock()
@@ -451,6 +479,7 @@ void UTSHostDockWidget::RefreshDock()
 	Paint(ETSHostPanel::Crew, CrewButton, CrewDot);
 	Paint(ETSHostPanel::AITroops, AITroopsButton, AITroopsDot);
 	Paint(ETSHostPanel::CommandNet, CommandNetButton, CommandNetDot);
+	Paint(ETSHostPanel::Environment, EnvironmentButton, EnvironmentDot);
 	TSLobbyConsoleUI::ApplyButtonColor(CleanButton, bClean ? S.ButtonSelectedColor : S.ButtonIdleColor, S);
 
 	// Seats filled out of seats offered.
@@ -490,6 +519,11 @@ void UTSHostDockWidget::RefreshDock()
 	}
 	CommandNetStat->SetText(FText::FromString(NetStat));
 	CommandNetStat->SetColorAndOpacity(FSlateColor(NetColour));
+
+	const UTSEnvironmentPanelWidget* EnvPanel = Cast<UTSEnvironmentPanelWidget>(GetPanelWidget(ETSHostPanel::Environment));
+	const FString EnvStat = EnvPanel ? EnvPanel->GetDockStat() : FString(TEXT("OFF"));
+	EnvironmentStat->SetText(FText::FromString(EnvStat));
+	EnvironmentStat->SetColorAndOpacity(FSlateColor(EnvPanel && EnvStat != TEXT("NO SKY") ? S.AccentColor : S.MutedTextColor));
 }
 
 bool UTSHostDockWidget::IsCursorOverUI() const
@@ -517,7 +551,8 @@ bool UTSHostDockWidget::IsCursorOverUI() const
 	}
 	// A dropdown list floats outside its panel; a click that picks an item (or closes the list) is not a map click.
 	const UTSHostAIPanelWidget* AIPanel = Cast<UTSHostAIPanelWidget>(GetPanelWidget(ETSHostPanel::AITroops));
-	return AIPanel && AIPanel->IsDropdownRecentlyOpen();
+	const UTSEnvironmentPanelWidget* EnvPanel = Cast<UTSEnvironmentPanelWidget>(GetPanelWidget(ETSHostPanel::Environment));
+	return (AIPanel && AIPanel->IsDropdownRecentlyOpen()) || (EnvPanel && EnvPanel->IsDropdownRecentlyOpen());
 }
 
 FString UTSHostDockWidget::BuildHint() const
@@ -548,6 +583,15 @@ FString UTSHostDockWidget::BuildHint() const
 			return Hovered;
 		}
 	}
+	const UTSEnvironmentPanelWidget* EnvPanel = Cast<UTSEnvironmentPanelWidget>(GetPanelWidget(ETSHostPanel::Environment));
+	if (EnvPanel && IsPanelOpen(ETSHostPanel::Environment))
+	{
+		const FString Hovered = EnvPanel->GetHoveredHint();
+		if (!Hovered.IsEmpty())
+		{
+			return Hovered;
+		}
+	}
 
 	// 2. What to do next.
 	if (AIPanel)
@@ -566,6 +610,6 @@ FString UTSHostDockWidget::BuildHint() const
 	}
 	const ATSTankPlayerController* PC = Cast<ATSTankPlayerController>(GetOwningPlayer());
 	const FString CursorKey = PC ? PC->GetLobbyConsoleFocusKey().GetDisplayName().ToString() : TEXT("F1");
-	return FString::Printf(TEXT("%s %s the mouse cursor  ·  1 2 3 open and close panels  ·  H hides everything"),
+	return FString::Printf(TEXT("%s %s the mouse cursor  ·  1 2 3 4 open and close panels  ·  H hides everything"),
 		*CursorKey, (PC && PC->bShowMouseCursor) ? TEXT("hides") : TEXT("shows"));
 }

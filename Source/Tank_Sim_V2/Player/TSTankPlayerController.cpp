@@ -22,6 +22,8 @@
 #include "UI/TSHostDockWidget.h"
 #include "UI/TSHostVoicePanelWidget.h"
 #include "UI/TSHostAIPanelWidget.h"
+#include "UI/TSEnvironmentPanelWidget.h"
+#include "Environment/TSEnvironmentComponent.h"
 #include "Voice/TSVoiceRouterSubsystem.h"
 #include "Voice/TSVoiceSubsystem.h"
 #include "UI/TSRoleDebugWidget.h"
@@ -107,6 +109,7 @@ void ATSTankPlayerController::ApplyLocalUIForCurrentMap()
 	RefreshCommanderScreen();
 	RefreshHostVoicePanel();
 	RefreshHostAIPanel();
+	RefreshHostEnvironmentPanel();
 	RefreshHostDock();
 
 	// The host arrives needing to assign crews; everyone else arrives needing to play.
@@ -138,6 +141,7 @@ void ATSTankPlayerController::SetupInputComponent()
 		InputComponent->BindKey(EKeys::One, IE_Pressed, this, &ATSTankPlayerController::HandleDockCrewKey).bConsumeInput = false;
 		InputComponent->BindKey(EKeys::Two, IE_Pressed, this, &ATSTankPlayerController::HandleDockAITroopsKey).bConsumeInput = false;
 		InputComponent->BindKey(EKeys::Three, IE_Pressed, this, &ATSTankPlayerController::HandleDockCommandNetKey).bConsumeInput = false;
+		InputComponent->BindKey(EKeys::Four, IE_Pressed, this, &ATSTankPlayerController::HandleDockEnvironmentKey).bConsumeInput = false;
 		InputComponent->BindKey(EKeys::H, IE_Pressed, this, &ATSTankPlayerController::HandleDockCleanKey).bConsumeInput = false;
 	}
 
@@ -1528,6 +1532,7 @@ void ATSTankPlayerController::HandleAssignmentChanged()
 	RefreshCommanderScreen();
 	RefreshHostVoicePanel();
 	RefreshHostAIPanel();
+	RefreshHostEnvironmentPanel();
 	RefreshHostDock();
 
 	// A Commander changing station (or losing the seat) changes whether the cursor should be up.
@@ -3095,6 +3100,85 @@ void ATSTankPlayerController::HandleDockCommandNetKey()
 void ATSTankPlayerController::HandleDockCleanKey()
 {
 	if (HostDockWidget) { HostDockWidget->ToggleCleanHud(); }
+}
+
+void ATSTankPlayerController::HandleDockEnvironmentKey()
+{
+	if (HostDockWidget) { HostDockWidget->TogglePanel(ETSHostPanel::Environment); }
+}
+
+void ATSTankPlayerController::RefreshHostEnvironmentPanel()
+{
+	if (!IsLocalController())
+	{
+		return;
+	}
+
+	const UTSUISubsystem* UI = GetUISubsystem();
+	const bool bWant = bShowHostEnvironmentPanelForHost && IsMatchHost() && !(UI && UI->IsCurrentMapMenuMap())
+		&& !UTSVRModeLibrary::IsVRModeActive();
+
+	// Seamless travel reuses this controller; a widget built for the world just left must go.
+	if (HostEnvironmentPanelWidget && (!bWant || HostEnvironmentPanelWidget->GetWorld() != GetWorld()))
+	{
+		HostEnvironmentPanelWidget->RemoveFromParent();
+		HostEnvironmentPanelWidget = nullptr;
+	}
+	if (bWant && !HostEnvironmentPanelWidget)
+	{
+		// The panel is all Blueprint layout (BindWidget), so there is no plain-C++ fallback.
+		UClass* PanelClass = HostEnvironmentPanelClass.LoadSynchronous();
+		if (!PanelClass)
+		{
+			static bool bWarned = false;
+			if (!bWarned)
+			{
+				bWarned = true;
+				UE_LOG(LogTankSim, Warning, TEXT("Environment panel: HostEnvironmentPanelClass is not set (DefaultGame.ini, [/Script/Tank_Sim_V2.TSTankPlayerController])."));
+			}
+			return;
+		}
+		HostEnvironmentPanelWidget = CreateWidget<UTSEnvironmentPanelWidget>(this, PanelClass);
+		if (HostEnvironmentPanelWidget)
+		{
+			HostEnvironmentPanelWidget->AddToViewport(HostEnvironmentPanelZOrder);
+		}
+	}
+}
+
+void ATSTankPlayerController::ServerHostSetEnvironmentValue_Implementation(ETSEnvTarget Target, FName Property, const FString& Value)
+{
+	// Re-checked here, not just on the panel: a Server RPC's HasAuthority() is trivially true.
+	if (!IsMatchHost())
+	{
+		return;
+	}
+	if (UTSEnvironmentComponent* Env = UTSEnvironmentComponent::Get(this))
+	{
+		Env->AuthSetValue(Target, Property, Value);
+	}
+}
+
+bool ATSTankPlayerController::ServerHostSetEnvironmentValue_Validate(ETSEnvTarget Target, FName Property, const FString& Value)
+{
+	return !Property.IsNone() && Value.Len() <= 4096;
+}
+
+void ATSTankPlayerController::ServerHostChangeWeather_Implementation(UObject* Preset, bool bRandom, float TransitionSeconds)
+{
+	if (!IsMatchHost())
+	{
+		return;
+	}
+	if (UTSEnvironmentComponent* Env = UTSEnvironmentComponent::Get(this))
+	{
+		Env->AuthChangeWeather(Preset, bRandom, TransitionSeconds);
+	}
+}
+
+bool ATSTankPlayerController::ServerHostChangeWeather_Validate(UObject* Preset, bool bRandom, float TransitionSeconds)
+{
+	return FMath::IsFinite(TransitionSeconds);
 }
 
 void ATSTankPlayerController::RefreshHostAIPanel()

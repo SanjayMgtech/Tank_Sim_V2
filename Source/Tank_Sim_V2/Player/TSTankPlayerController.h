@@ -11,6 +11,7 @@
 #include "Player/TSHostVRPawn.h"
 #include "Tank/TSAITankSpawner.h"
 #include "UI/TSRoleDebugRowWidget.h"
+#include "Environment/TSEnvironmentCatalog.h"
 #include "TSTankPlayerController.generated.h"
 
 class ATSCrewPawn;
@@ -19,6 +20,7 @@ class UTSCommanderScreenWidget;
 class UTSHostVoicePanelWidget;
 class UTSHostAIPanelWidget;
 class UTSHostDockWidget;
+class UTSEnvironmentPanelWidget;
 class UTSVoiceRouterSubsystem;
 class UTSVoiceSubsystem;
 class UTSRoleDebugWidget;
@@ -234,6 +236,7 @@ public:
 	UTSRoleDebugWidget* GetLobbyConsoleWidget() const { return RoleDebugWidget; }
 	UTSHostAIPanelWidget* GetHostAIPanel() const { return HostAIPanelWidget; }
 	UTSHostDockWidget* GetHostDock() const { return HostDockWidget; }
+	UTSEnvironmentPanelWidget* GetHostEnvironmentPanel() const { return HostEnvironmentPanelWidget; }
 	// The key that shows / hides the mouse cursor (F1 unless a Blueprint changed it), for on-screen hints.
 	FKey GetLobbyConsoleFocusKey() const { return LobbyConsoleFocusKey; }
 
@@ -387,6 +390,16 @@ public:
 
 	UFUNCTION(Server, Reliable, WithValidation, BlueprintCallable, Category = "Tank Simulation|AI")
 	void ServerHostRemoveAllAI();
+
+	// --- Instructor environment (UTSEnvironmentPanelWidget) --------------------------------------
+	// Host only, re-checked server-side. Writes one Ultra Dynamic Sky / Weather variable for everyone;
+	// Value is the variable's text form ("True", "3.5", "NewEnumerator2").
+	UFUNCTION(Server, Reliable, WithValidation, Category = "Tank Simulation|Environment")
+	void ServerHostSetEnvironmentValue(ETSEnvTarget Target, FName Property, const FString& Value);
+
+	// Host only. Changes the weather over TransitionSeconds; bRandom hands it to Random Weather Variation.
+	UFUNCTION(Server, Reliable, WithValidation, Category = "Tank Simulation|Environment")
+	void ServerHostChangeWeather(UObject* Preset, bool bRandom, float TransitionSeconds);
 
 	// --- Lobby console focus ---------------------------------------------------------------------
 	// Whether this local player's cursor is being lent to the lobby console. This is deliberately NOT
@@ -709,11 +722,29 @@ protected:
 
 	void RefreshHostDock();
 
-	// 1 / 2 / 3 open and close CREW / AI TROOPS / COMMAND NET, H is CLEAN HUD. Only while the dock
-	// exists; the host has no tank, so the tank's UseWeapon / ToggleInterface keys are not in play.
+	// The instructor ENVIRONMENT panel (time, weather, every Ultra Dynamic Sky setting). Same
+	// conditions as the AI tool. Its Widget Blueprint is set in DefaultGame.ini (this controller has no
+	// Blueprint); loaded on first show, never in the constructor (RULE 2).
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Environment")
+	bool bShowHostEnvironmentPanelForHost = true;
+
+	UPROPERTY(Config, EditDefaultsOnly, Category = "Tank Simulation|Environment")
+	TSoftClassPtr<UTSEnvironmentPanelWidget> HostEnvironmentPanelClass;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Environment")
+	int32 HostEnvironmentPanelZOrder = 16;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTSEnvironmentPanelWidget> HostEnvironmentPanelWidget;
+
+	void RefreshHostEnvironmentPanel();
+
+	// 1 / 2 / 3 / 4 open and close CREW / AI TROOPS / COMMAND NET / ENVIRONMENT, H is CLEAN HUD. Only
+	// while the dock exists; the host has no tank, so the tank's UseWeapon / ToggleInterface keys are not in play.
 	void HandleDockCrewKey();
 	void HandleDockAITroopsKey();
 	void HandleDockCommandNetKey();
+	void HandleDockEnvironmentKey();
 	void HandleDockCleanKey();
 
 	// Left click on the world (not on a widget): if the AI tool is waiting for one, trace it and pass

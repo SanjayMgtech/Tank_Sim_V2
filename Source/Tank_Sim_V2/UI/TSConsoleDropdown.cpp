@@ -1,6 +1,18 @@
 #include "UI/TSConsoleDropdown.h"
 
+#include "Player/TSTankPlayerController.h"
 #include "Styling/CoreStyle.h"
+
+TSharedRef<SWidget> UTSConsoleDropdown::RebuildWidget()
+{
+	if (bApplyConsoleStyle)
+	{
+		const ATSTankPlayerController* PC = Cast<ATSTankPlayerController>(GetOwningPlayer());
+		const FTSLobbyConsoleStyle Style = PC ? PC->GetLobbyConsoleStyle() : FTSLobbyConsoleStyle();
+		ApplyConsoleStyle(Style, ConsoleFontSize > 0 ? ConsoleFontSize : Style.FontSize - 1);
+	}
+	return Super::RebuildWidget();
+}
 
 void UTSConsoleDropdown::ApplyConsoleStyle(const FTSLobbyConsoleStyle& Style, int32 FontSize)
 {

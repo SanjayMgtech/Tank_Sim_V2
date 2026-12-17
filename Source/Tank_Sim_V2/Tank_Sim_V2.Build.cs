@@ -38,6 +38,8 @@ public class Tank_Sim_V2 : ModuleRules
 		if (Target.bBuildEditor)
 		{
 			PrivateDependencyModuleNames.Add("UnrealEd");
+			// UTSEnvironmentCatalog::RebuildFromUltraDynamicSky finds the weather presets.
+			PrivateDependencyModuleNames.Add("AssetRegistry");
 		}
 
 		// To include OnlineSubsystemSteam, add it to the plugins section in your uproject file with the Enabled attribute set to true

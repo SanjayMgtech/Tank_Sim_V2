@@ -14,12 +14,19 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FTSOnTeamAlertStatesChanged);
 class ATSTankPlayerState;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FTSOnLobbyCodeChanged, const FString&, LobbyCode);
 
+class UTSEnvironmentComponent;
+
 UCLASS()
 class ATSGameState : public AGameStateBase
 {
 	GENERATED_BODY()
 
 public:
+	ATSGameState();
+
+	// The instructor's sky / weather changes, replicated to everyone (Environment/TSEnvironmentComponent.h).
+	UTSEnvironmentComponent* GetEnvironment() const { return Environment; }
+
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	virtual void AddPlayerState(APlayerState* PlayerState) override;
 	virtual void RemovePlayerState(APlayerState* PlayerState) override;
@@ -105,4 +112,9 @@ protected:
 
 	UFUNCTION()
 	void OnRep_LobbyCode();
+
+private:
+	// Pure C++ GameState, no Blueprint: a C++ subobject here does not shadow any SCS component (RULE 1).
+	UPROPERTY(VisibleAnywhere, Category = "Tank Simulation|Environment")
+	TObjectPtr<UTSEnvironmentComponent> Environment;
 };

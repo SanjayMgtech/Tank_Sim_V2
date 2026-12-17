@@ -88,3 +88,6 @@ DerivedDataCache/*
 # as small pointer stubs and the editor will fail to open them.
 # Quota note: GitHub's free LFS tier is 1GB storage and 1GB/month bandwidth, so roughly six
 # fetches of WarZone.umap per month before a paid data pack is needed.
+
+# Ultra Dynamic Sky (marketplace content, 570+ MB) - copied in locally on each PC, like UIWS
+/Content/UltraDynamicSky
