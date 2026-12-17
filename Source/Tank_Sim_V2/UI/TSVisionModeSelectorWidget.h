@@ -12,6 +12,7 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "Core/TSTypes.h"
+#include "UI/TSRoleDebugRowWidget.h"
 #include "TSVisionModeSelectorWidget.generated.h"
 
 class ATSTankControllerBase;
@@ -68,11 +69,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tank Simulation|Commander Screen", meta = (ClampMin = "6", ClampMax = "48"))
 	int32 FontSize = 14;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tank Simulation|Commander Screen")
-	FLinearColor IdleColour = FLinearColor(0.10f, 0.10f, 0.12f, 0.90f);
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tank Simulation|Commander Screen")
-	FLinearColor SelectedColour = FLinearColor(0.13f, 0.45f, 0.62f, 0.95f);
+	// Colours come from the house look (docs/claude/ui-style.md): idle and current-choice green, as
+	// on the CREW ASSIGNMENT console. The old IdleColour / SelectedColour properties were retired for it.
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
@@ -100,5 +98,10 @@ private:
 	void RefreshHighlight();
 
 	UButton* MakeOptionButton(const FString& Label);
-	UTextBlock* MakeText(const FString& Text, int32 InFontSize, const FLinearColor& Colour);
+	UTextBlock* MakeText(const FString& Text, int32 InFontSize, bool bBold, const FLinearColor& Colour, int32 LetterSpacing = 0);
+
+	FTSLobbyConsoleStyle Style;
+
+	// Which mode the buttons were last painted for, so the per-tick refresh only restyles on a change.
+	int32 PaintedMode = -1;
 };

@@ -1,5 +1,8 @@
 #include "UI/TSDriverPanelWidget.h"
 
+#include "Player/TSTankPlayerController.h"
+#include "UI/TSRoleDebugRowWidget.h"
+
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/HorizontalBox.h"
@@ -30,15 +33,12 @@ UTSDriverPanelWidget::UTSDriverPanelWidget(const FObjectInitializer& ObjectIniti
 	SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 }
 
-UTextBlock* UTSDriverPanelWidget::MakeText(const FString& Text, int32 InFontSize, const FLinearColor& Colour, FName Name)
+UTextBlock* UTSDriverPanelWidget::MakeText(const FString& Text, int32 InFontSize, const FLinearColor& Colour, FName Name, bool bBold, int32 LetterSpacing)
 {
 	UTextBlock* Block = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), Name);
 	Block->SetText(FText::FromString(Text));
 	Block->SetColorAndOpacity(FSlateColor(Colour));
-
-	FSlateFontInfo Font = Block->GetFont();
-	Font.Size = InFontSize;
-	Block->SetFont(Font);
+	TSLobbyConsoleUI::SetFont(Block, InFontSize, bBold, LetterSpacing);
 	return Block;
 }
 
@@ -46,24 +46,31 @@ TSharedRef<SWidget> UTSDriverPanelWidget::RebuildWidget()
 {
 	if (WidgetTree && !WidgetTree->RootWidget)
 	{
-		const FLinearColor Label(0.72f, 0.78f, 0.80f, 1.f);
-		const FLinearColor Value(0.55f, 1.f, 0.60f, 1.f);
+		// The house look (docs/claude/ui-style.md). This panel usually lives on a world-space widget
+		// component with no owning player, which simply means the C++ defaults of the same style.
+		FTSLobbyConsoleStyle Style;
+		if (const ATSTankPlayerController* PC = Cast<ATSTankPlayerController>(GetOwningPlayer()))
+		{
+			Style = PC->GetLobbyConsoleStyle();
+		}
+		const FLinearColor Label = Style.MutedTextColor;
+		const FLinearColor Value = Style.TextColor;
 
 		UBorder* Background = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Background"));
-		Background->SetBrushColor(FLinearColor(0.02f, 0.03f, 0.03f, 0.92f));
-		Background->SetPadding(FMargin(12.f));
+		Background->SetBrush(TSLobbyConsoleUI::MakeRoundedBrush(Style.PanelColor, Style.CornerRadius + 4.f));
+		Background->SetPadding(FMargin(16.f, 12.f));
 		WidgetTree->RootWidget = Background;
 
 		UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("Column"));
 		Background->SetContent(Column);
 
-		Column->AddChildToVerticalBox(MakeText(TEXT("DRIVER"), FontSize - 4, Label, TEXT("HeaderText")));
+		Column->AddChildToVerticalBox(MakeText(TEXT("DRIVER"), FontSize - 4, Style.AccentColor, TEXT("HeaderText"), true, 150));
 
 		UHorizontalBox* SpeedRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("SpeedRow"));
 		Column->AddChildToVerticalBox(SpeedRow);
-		SpeedText = MakeText(TEXT("0"), FontSize * 2, Value, TEXT("SpeedText"));
+		SpeedText = MakeText(TEXT("0"), FontSize * 2, Value, TEXT("SpeedText"), true);
 		SpeedRow->AddChildToHorizontalBox(SpeedText);
-		SpeedUnitText = MakeText(TEXT("km/h"), FontSize - 2, Label, TEXT("SpeedUnitText"));
+		SpeedUnitText = MakeText(TEXT("KM/H"), FontSize - 4, Label, TEXT("SpeedUnitText"), true, 80);
 		if (UHorizontalBoxSlot* BoxSlot = SpeedRow->AddChildToHorizontalBox(SpeedUnitText))
 		{
 			BoxSlot->SetVerticalAlignment(VAlign_Bottom);

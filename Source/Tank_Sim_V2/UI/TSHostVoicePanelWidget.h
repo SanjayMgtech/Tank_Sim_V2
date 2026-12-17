@@ -23,6 +23,7 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "Core/TSTypes.h"
+#include "UI/TSRoleDebugRowWidget.h"
 #include "TSHostVoicePanelWidget.generated.h"
 
 class ATSTankPlayerController;
@@ -50,6 +51,13 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Tank Simulation|Voice")
 	FString BuildPanelDebugString() const;
+
+	// --- For the host dock (UTSHostDockWidget) ---------------------------------------------------
+	UWidget* GetDrawerContent() const;
+	FString GetHoveredHint() const;
+	// Commanders keyed up on the command net right now, and teams the host is addressing.
+	int32 GetCallingCount() const;
+	int32 GetAddressedCount() const;
 
 	// How many team rows to draw, TeamA first. Mirrors ATSGameMode::MaxTeams, which a client cannot
 	// read - the GameMode only exists on the server. Same compromise UTSRoleDebugRowWidget makes.
@@ -125,5 +133,11 @@ private:
 
 	void StyleSelectionButton(UButton* Button, bool bSelected) const;
 	UButton* MakeButton(const FString& Label, float MinWidth);
-	UTextBlock* MakeText(const FString& Text, int32 InFontSize, const FLinearColor& Colour);
+	UTextBlock* MakeText(const FString& Text, int32 InFontSize, bool bBold, const FLinearColor& Colour, int32 LetterSpacing = 0);
+
+	// The house look (docs/claude/ui-style.md), taken from the lobby console when the tree is built.
+	FTSLobbyConsoleStyle Style;
+
+	// What each control does, for the dock's hint line while it is hovered.
+	UPROPERTY(Transient) TMap<TObjectPtr<UWidget>, FString> Hints;
 };

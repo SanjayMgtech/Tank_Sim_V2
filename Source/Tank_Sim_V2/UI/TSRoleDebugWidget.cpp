@@ -840,6 +840,19 @@ FString UTSRoleDebugWidget::DescribeLocalPlayer() const
 		Tank ? *Tank->GetName() : TEXT("none"));
 }
 
+UWidget* UTSRoleDebugWidget::GetDrawerContent() const
+{
+	// The rounded panel around RootSizeBox (ConsolePanel in the default layout; a Blueprint tree has its own).
+	if (RootSizeBox)
+	{
+		if (UWidget* Parent = RootSizeBox->GetParent())
+		{
+			return Parent;
+		}
+	}
+	return RootSizeBox;
+}
+
 void UTSRoleDebugWidget::UpdateResponsiveLayout()
 {
 	if (!RootSizeBox)

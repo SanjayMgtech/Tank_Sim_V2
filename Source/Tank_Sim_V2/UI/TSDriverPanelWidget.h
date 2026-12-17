@@ -89,5 +89,5 @@ private:
 	void ConfigureVisionSelector();
 	void RefreshReadouts();
 
-	UTextBlock* MakeText(const FString& Text, int32 InFontSize, const FLinearColor& Colour, FName Name = NAME_None);
+	UTextBlock* MakeText(const FString& Text, int32 InFontSize, const FLinearColor& Colour, FName Name = NAME_None, bool bBold = false, int32 LetterSpacing = 0);
 };

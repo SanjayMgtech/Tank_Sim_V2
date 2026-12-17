@@ -77,6 +77,41 @@ void ATSTankControllerBase::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
 
 	// Host-set team alert level. RepNotify, because every machine drives its own lights from it.
 	DOREPLIFETIME(ATSTankControllerBase, TeamAlertState);
+
+	// Wreck state, so a client that joins after a kill still sees the wreck (see MarkWrecked).
+	DOREPLIFETIME(ATSTankControllerBase, bWrecked);
+}
+
+void ATSTankControllerBase::MarkWrecked()
+{
+	if (!HasAuthority() || bWrecked)
+	{
+		return;
+	}
+	bWrecked = true;
+	ForceNetUpdate();
+}
+
+void ATSTankControllerBase::OnRep_Wrecked()
+{
+	if (!bWrecked)
+	{
+		return;
+	}
+
+	// The Blueprint's own Destroyed flag is set by ReceiveApplyWreckState. Already set means MC_Explode
+	// reached this machine and applied everything; not set means the multicast was missed (a late
+	// joiner) or has not arrived yet. Applying it now is safe in the second case too: the state is
+	// idempotent, and a multicast arriving afterwards only adds the explosion on top.
+	static const FName DestroyedName(TEXT("Destroyed"));
+	const FBoolProperty* DestroyedProp = FindFProperty<FBoolProperty>(GetClass(), DestroyedName);
+	if (DestroyedProp && DestroyedProp->GetPropertyValue_InContainer(this))
+	{
+		return;
+	}
+
+	UE_LOG(LogTankSim, Log, TEXT("%s: wrecked before this machine saw the kill - applying the wreck state."), *GetName());
+	ReceiveApplyWreckState();
 }
 
 void ATSTankControllerBase::VibrationCalculation(double VibrationAmplitude, double VibrationPhase, double& VibrationOffset)

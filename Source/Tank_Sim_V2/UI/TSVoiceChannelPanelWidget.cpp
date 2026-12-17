@@ -17,16 +17,6 @@
 #include "UI/TSVoiceIndicatorWidget.h"
 #include "Voice/TSVoiceRouterSubsystem.h"
 
-namespace
-{
-	const FLinearColor ChannelIdle(0.10f, 0.10f, 0.12f, 0.90f);
-	const FLinearColor ChannelSelected(0.13f, 0.45f, 0.62f, 0.95f);
-	const FLinearColor ChannelDisabled(0.08f, 0.08f, 0.09f, 0.55f);
-	const FLinearColor PanelBackground(0.02f, 0.03f, 0.03f, 0.78f);
-	const FLinearColor LabelColour(0.72f, 0.78f, 0.80f, 1.f);
-	const FLinearColor DimColour(0.45f, 0.47f, 0.50f, 1.f);
-}
-
 UTSVoiceChannelPanelWidget::UTSVoiceChannelPanelWidget(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
@@ -35,15 +25,12 @@ UTSVoiceChannelPanelWidget::UTSVoiceChannelPanelWidget(const FObjectInitializer&
 	SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 }
 
-UTextBlock* UTSVoiceChannelPanelWidget::MakeText(const FString& Text, int32 InFontSize, const FLinearColor& Colour)
+UTextBlock* UTSVoiceChannelPanelWidget::MakeText(const FString& Text, int32 InFontSize, bool bBold, const FLinearColor& Colour, int32 LetterSpacing)
 {
 	UTextBlock* Block = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
 	Block->SetText(FText::FromString(Text));
 	Block->SetColorAndOpacity(FSlateColor(Colour));
-
-	FSlateFontInfo Font = Block->GetFont();
-	Font.Size = InFontSize;
-	Block->SetFont(Font);
+	TSLobbyConsoleUI::SetFont(Block, InFontSize, bBold, LetterSpacing);
 	return Block;
 }
 
@@ -57,9 +44,10 @@ UButton* UTSVoiceChannelPanelWidget::MakeChannelButton(const FString& Label)
 	// miserable bug to track down.
 	UTSRoleDebugRowWidget::MakeButtonNonFocusable(Button);
 
-	UTextBlock* Text = MakeText(Label, FontSize, FLinearColor::White);
+	TSLobbyConsoleUI::ApplyButtonColor(Button, Style.ButtonIdleColor, Style);
+	UTextBlock* Text = MakeText(Label, FontSize - 3, true, Style.TextColor, 60);
 	Text->SetJustification(ETextJustify::Center);
-	Text->SetMinDesiredWidth(58.f);
+	Text->SetMinDesiredWidth(62.f);
 	Button->SetContent(Text);
 
 	return Button;
@@ -70,18 +58,28 @@ TSharedRef<SWidget> UTSVoiceChannelPanelWidget::RebuildWidget()
 	// Only build the default layout when nothing else has. A Blueprint subclass that authors its own
 	// tree keeps it, exactly as UTSCommanderScreenWidget does - the C++ default costs no asset, and
 	// hand-authoring later costs no code change.
+	// The house look (docs/claude/ui-style.md) - fetched for an authored tree too, whose buttons it tints.
+	if (const ATSTankPlayerController* PC = Cast<ATSTankPlayerController>(GetOwningPlayer()))
+	{
+		Style = PC->GetLobbyConsoleStyle();
+	}
+
 	if (WidgetTree && !WidgetTree->RootWidget)
 	{
 		RootBorder = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-		RootBorder->SetBrushColor(PanelBackground);
-		RootBorder->SetPadding(FMargin(6.f, 4.f));
+		RootBorder->SetBrush(TSLobbyConsoleUI::MakeRoundedBrush(Style.PanelColor, Style.CornerRadius + 4.f));
+		RootBorder->SetPadding(FMargin(12.f, 10.f));
 		WidgetTree->RootWidget = RootBorder;
 
 		UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 		RootBorder->AddChild(Column);
 
-		HeaderText = MakeText(TEXT("VOICE"), FontSize, LabelColour);
-		Column->AddChildToVerticalBox(HeaderText);
+		// Section label, as on the console.
+		HeaderText = MakeText(TEXT("RADIO"), FontSize - 1, true, Style.AccentColor, 150);
+		if (UVerticalBoxSlot* HeaderSlot = Cast<UVerticalBoxSlot>(Column->AddChildToVerticalBox(HeaderText)))
+		{
+			HeaderSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 6.f));
+		}
 
 		// One row per channel: [button][status text][lamps].
 		// Out-params are TObjectPtr references, not raw pointer references: the members being filled
@@ -94,7 +92,7 @@ TSharedRef<SWidget> UTSVoiceChannelPanelWidget::RebuildWidget()
 			OutButton = MakeChannelButton(ButtonLabel);
 			Row->AddChildToHorizontalBox(OutButton);
 
-			OutLabel = MakeText(TEXT(""), FontSize - 1, DimColour);
+			OutLabel = MakeText(TEXT(""), FontSize - 1, false, Style.MutedTextColor);
 			// Named BoxSlot, never Slot: UWidget already declares a member called Slot, and shadowing
 			// it is a hard error under -WarningsAsErrors (C4458).
 			if (UHorizontalBoxSlot* BoxSlot = Cast<UHorizontalBoxSlot>(Row->AddChildToHorizontalBox(OutLabel)))
@@ -127,7 +125,7 @@ TSharedRef<SWidget> UTSVoiceChannelPanelWidget::RebuildWidget()
 		BuildRow(CrewButton, CrewLabel, CrewIndicator, TEXT("CREW"));
 		BuildRow(HostButton, HostLabel, HostIndicator, TEXT("HOST"));
 
-		FooterText = MakeText(TEXT(""), FontSize - 2, DimColour);
+		FooterText = MakeText(TEXT(""), FontSize - 2, false, Style.MutedTextColor);
 		Column->AddChildToVerticalBox(FooterText);
 	}
 
@@ -188,13 +186,8 @@ void UTSVoiceChannelPanelWidget::StyleChannelButton(UButton* Button, bool bSelec
 		return;
 	}
 
-	const FLinearColor Tint = !bEnabled ? ChannelDisabled : (bSelected ? ChannelSelected : ChannelIdle);
-
-	FButtonStyle Style = Button->GetStyle();
-	Style.Normal.TintColor = FSlateColor(Tint);
-	Style.Hovered.TintColor = FSlateColor(bEnabled ? Tint * 1.7f : Tint);
-	Style.Pressed.TintColor = FSlateColor(ChannelSelected);
-	Button->SetStyle(Style);
+	// The CURRENT channel is green, as the console marks a player's current seat.
+	TSLobbyConsoleUI::ApplyButtonColor(Button, bSelected ? Style.ButtonSelectedColor : Style.ButtonIdleColor, Style);
 	Button->SetIsEnabled(bEnabled);
 }
 
@@ -239,13 +232,13 @@ void UTSVoiceChannelPanelWidget::RefreshPanel()
 	if (CrewLabel)
 	{
 		CrewLabel->SetText(FText::FromString(bCrewBusy ? TEXT("crew talking") : TEXT("tank intercom")));
-		CrewLabel->SetColorAndOpacity(FSlateColor(bCrewBusy ? FLinearColor(0.35f, 0.95f, 0.45f, 1.f) : DimColour));
+		CrewLabel->SetColorAndOpacity(FSlateColor(bCrewBusy ? Style.ButtonSelectedColor * 1.6f : Style.MutedTextColor));
 	}
 
 	if (HostLabel)
 	{
 		HostLabel->SetText(FText::FromString(bHostCalling ? TEXT("host calling") : TEXT("command net")));
-		HostLabel->SetColorAndOpacity(FSlateColor(bHostCalling ? FLinearColor(0.35f, 0.95f, 0.45f, 1.f) : DimColour));
+		HostLabel->SetColorAndOpacity(FSlateColor(bHostCalling ? Style.ButtonSelectedColor * 1.6f : Style.MutedTextColor));
 	}
 
 	if (FooterText)

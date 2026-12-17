@@ -36,6 +36,13 @@ public:
 
 	bool TryReload(ATSTankPlayerState* Requester);
 
+	// Server only, NO crew check: the same actions for a tank crewed by UTSTankAIComponent. Fire
+	// rate, ammo and reload rules still apply. Never call these from anything a client can reach.
+	void AimTurretAuthority(const FVector& AimPoint);
+	bool FireMainCannonAuthority();
+	bool FireMachineGunAuthority();
+	bool ReloadAuthority();
+
 	UFUNCTION(BlueprintPure, Category = "Tank Simulation|Weapon")
 	ETSWeaponSlot GetSelectedWeapon() const { return SelectedWeapon; }
 
@@ -50,6 +57,13 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Tank Simulation|Weapon")
 	bool IsReloading() const { return bReloading; }
+
+	// Loaded, not reloading, and the fire interval has passed: a fire request now would go off.
+	bool CanFireMainCannon() const
+	{
+		return !bReloading && AmmoMainCannon > 0 && GetWorld()
+			&& GetWorld()->GetTimeSeconds() - LastMainCannonFireTime >= MainCannonFireIntervalSeconds;
+	}
 
 protected:
 	// World-space aim point. Defaults to zero rather than the old (1,0,0): as a POINT that former

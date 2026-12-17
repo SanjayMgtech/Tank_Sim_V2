@@ -9,12 +9,16 @@
 #include "Core/TSTypes.h"
 #include "Engine/NetSerialization.h"
 #include "Player/TSHostVRPawn.h"
+#include "Tank/TSAITankSpawner.h"
+#include "UI/TSRoleDebugRowWidget.h"
 #include "TSTankPlayerController.generated.h"
 
 class ATSCrewPawn;
 class ATSTankPlayerState;
 class UTSCommanderScreenWidget;
 class UTSHostVoicePanelWidget;
+class UTSHostAIPanelWidget;
+class UTSHostDockWidget;
 class UTSVoiceRouterSubsystem;
 class UTSVoiceSubsystem;
 class UTSRoleDebugWidget;
@@ -227,6 +231,11 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Tank Simulation|Voice")
 	UTSHostVoicePanelWidget* GetHostVoicePanel() const { return HostVoicePanelWidget; }
+	UTSRoleDebugWidget* GetLobbyConsoleWidget() const { return RoleDebugWidget; }
+	UTSHostAIPanelWidget* GetHostAIPanel() const { return HostAIPanelWidget; }
+	UTSHostDockWidget* GetHostDock() const { return HostDockWidget; }
+	// The key that shows / hides the mouse cursor (F1 unless a Blueprint changed it), for on-screen hints.
+	FKey GetLobbyConsoleFocusKey() const { return LobbyConsoleFocusKey; }
 
 	// TSVoiceChannel <crew|host|toggle>. Commander only; the server refuses anyone else.
 	UFUNCTION(Exec)
@@ -352,6 +361,33 @@ public:
 	UFUNCTION(Server, Reliable, WithValidation, BlueprintCallable, Category = "Tank Simulation|Team Alert")
 	void ServerHostSetTeamAlertState(ETSTeamId TeamId, ETSTeamAlertState NewState);
 
+	// --- Instructor AI troops (UTSHostAIPanelWidget) -----------------------------------------------
+	// Host only, re-checked server-side. Not compiled out of Shipping: this is an instructor tool,
+	// unlike the TSSpawnAI console commands.
+	UFUNCTION(Server, Reliable, WithValidation, BlueprintCallable, Category = "Tank Simulation|AI")
+	void ServerHostSpawnAITroop(const FTSHostAITroopRequest& Request);
+
+	// Removes the whole troop TroopTank belongs to, with its route.
+	UFUNCTION(Server, Reliable, WithValidation, BlueprintCallable, Category = "Tank Simulation|AI")
+	void ServerHostRemoveAITroop(APawn* TroopTank);
+
+	// Re-skills the whole troop TroopTank belongs to.
+	UFUNCTION(Server, Reliable, WithValidation, BlueprintCallable, Category = "Tank Simulation|AI")
+	void ServerHostSetAITroopSkill(APawn* TroopTank, ETSAIDifficulty NewDifficulty);
+
+	// What a world click would hit right now: under the cursor when it is shown, else along the centre
+	// of the view. The AI tool uses it for clicks and for its live cursor marker.
+	bool TraceWorldPoint(FHitResult& OutHit) const;
+	// The mouse is over a host panel, the dock or a dropdown list (so a click there is not a map click).
+	bool IsCursorOverHostUI() const;
+
+	// The house UI look (docs/claude/ui-style.md): the lobby console's live style, else its class
+	// defaults, else the C++ defaults. Every panel builds from this so a Blueprint restyle reaches all.
+	FTSLobbyConsoleStyle GetLobbyConsoleStyle() const;
+
+	UFUNCTION(Server, Reliable, WithValidation, BlueprintCallable, Category = "Tank Simulation|AI")
+	void ServerHostRemoveAllAI();
+
 	// --- Lobby console focus ---------------------------------------------------------------------
 	// Whether this local player's cursor is being lent to the lobby console. This is deliberately NOT
 	// derived from the match state: doing so meant the host held FInputModeGameAndUI (no camera look,
@@ -414,6 +450,50 @@ public:
 	// speed: on a sloped map an unpowered tank rolls at ~100 cm/s (see CLAUDE.md).
 	UFUNCTION(Exec)
 	void TSTankStatus();
+
+	// --- AI tanks (host / listen server only; bodies compile out of Shipping) ---------------------
+	// TSSpawnAI [count] [formation] [distance m] [side] [difficulty]. Spawns a troop ahead of the
+	// view, on the ground, facing back towards you. Formation: column|line|wedge|echelonleft|
+	// echelonright. Side: opfor (default - fights every player team) or A|B|C|D to fight alongside
+	// that team. Difficulty: basic|adaptive (default)|elite. Tank: t90 (default)|leopard2a7|m1a2|
+	// merkava|proxy|vk1602.
+	UFUNCTION(Exec)
+	void TSSpawnAI(int32 Count, const FString& Formation, float DistanceMetres, const FString& Side, const FString& Difficulty, const FString& Tank);
+
+	// TSSpawnAIAt <x> <y> <yaw> [count] [formation] [side] [difficulty] [tank]. Same as TSSpawnAI but at
+	// exact map coordinates (cm, the ground is found below), so a test scenario is repeatable.
+	UFUNCTION(Exec)
+	void TSSpawnAIAt(float X, float Y, float YawDegrees, int32 Count, const FString& Formation, const FString& Side, const FString& Difficulty, const FString& Tank);
+
+	// TSAITakeCover: every AI tank takes cover from the nearest other tank, now (test of the cover move).
+	UFUNCTION(Exec)
+	void TSAITakeCover();
+
+	// TSAIReposition: every engaged AI tank moves to a firing position (hull-down first) now.
+	UFUNCTION(Exec)
+	void TSAIReposition();
+
+	// TSAIMorale <0..1> [opfor|A..D]: set every AI tank's morale (optionally one side's) - scenario/test hook.
+	UFUNCTION(Exec)
+	void TSAIMorale(float Value, const FString& Side = TEXT(""));
+
+private:
+	FTransform PendingAISpawnOrigin;
+	bool bHasPendingAISpawnOrigin = false;
+public:
+
+	// TSAIFormation <formation>. Re-forms every AI troop.
+	UFUNCTION(Exec)
+	void TSAIFormation(const FString& Formation);
+
+	// Lists every AI tank: state, target, position. On a client the AI component does not exist (it is
+	// server-only), so a client lists every tank by its REPLICATED state instead: what that machine sees.
+	UFUNCTION(Exec)
+	void TSAIStatus();
+
+	// Destroys every AI-driven tank.
+	UFUNCTION(Exec)
+	void TSClearAI();
 
 	// One-shot dump of everything that decides whether VR input and VR UI work. Added because
 	// repeated asset-level fixes kept being followed by "still not working" with no way to tell
@@ -602,6 +682,49 @@ protected:
 	// reasons and at the same moments as RefreshCommanderScreen.
 	void RefreshHostVoicePanel();
 
+	// The instructor AI troop tool, shown for the host on a gameplay map (desktop; the instructor
+	// view is never used in VR).
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|AI")
+	bool bShowHostAIPanelForHost = true;
+
+	// Below the voice panel and the lobby console.
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|AI")
+	int32 HostAIPanelZOrder = 15;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTSHostAIPanelWidget> HostAIPanelWidget;
+
+	void RefreshHostAIPanel();
+
+	// The host's dock (UTSHostDockWidget): opens and closes the host panels, CLEAN HUD, the hint line.
+	// Host on a gameplay map, flat screen only - the same conditions as the AI tool.
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Host Dock")
+	bool bShowHostDockForHost = true;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Host Dock")
+	int32 HostDockZOrder = 30;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTSHostDockWidget> HostDockWidget;
+
+	void RefreshHostDock();
+
+	// 1 / 2 / 3 open and close CREW / AI TROOPS / COMMAND NET, H is CLEAN HUD. Only while the dock
+	// exists; the host has no tank, so the tank's UseWeapon / ToggleInterface keys are not in play.
+	void HandleDockCrewKey();
+	void HandleDockAITroopsKey();
+	void HandleDockCommandNetKey();
+	void HandleDockCleanKey();
+
+	// Left click on the world (not on a widget): if the AI tool is waiting for one, trace it and pass
+	// the ground point on. Under the cursor when it is shown, else the centre of the view.
+	void HandleWorldClick();
+
+	// Right click / Enter / Escape for the AI tool; each does nothing unless the tool is in use.
+	void HandleWorldRightClick();
+	void HandleAIToolConfirmKey();
+	void HandleAIToolCancelKey();
+
 	// Optional Blueprint restyle of the lobby console. Takes precedence over HostLobbyConsoleClass.
 	// Left empty, HostLobbyConsoleClass is used, and failing that the pure-C++ UTSRoleDebugWidget - so
 	// no WBP asset is required.
@@ -786,6 +909,13 @@ private:
 	// TSAutoHost / TSAutoJoin, run once shortly after BeginPlay on the menu.
 	FTimerHandle AutoSessionTimerHandle;
 	void RunAutoSession();
+
+	// TSAutoAI=<x>,<y>,<yaw>,<count>,<formation>,<side>,<difficulty>,<tank>[;<next troop>...] spawns AI
+	// troops on the host after TSAutoAIDelay seconds (default 5). TSAutoAIStatus=<seconds> runs
+	// TSAIStatus on a repeating timer, on the host OR a client. For unattended listen-server AI runs.
+	FTimerHandle AutoAITimerHandle;
+	FTimerHandle AutoAIStatusTimerHandle;
+	void RunAutoAI();
 
 	// Replicated to this player only. Both are server-assigned; a client never writes them.
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Tank Simulation|Crew", meta = (AllowPrivateAccess = "true"))

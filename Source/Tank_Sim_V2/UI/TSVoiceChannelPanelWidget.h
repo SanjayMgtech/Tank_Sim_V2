@@ -21,6 +21,7 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "Core/TSTypes.h"
+#include "UI/TSRoleDebugRowWidget.h"
 #include "TSVoiceChannelPanelWidget.generated.h"
 
 class ATSTankPlayerController;
@@ -110,5 +111,8 @@ private:
 	void StyleChannelButton(UButton* Button, bool bSelected, bool bEnabled) const;
 
 	UButton* MakeChannelButton(const FString& Label);
-	UTextBlock* MakeText(const FString& Text, int32 InFontSize, const FLinearColor& Colour);
+	UTextBlock* MakeText(const FString& Text, int32 InFontSize, bool bBold, const FLinearColor& Colour, int32 LetterSpacing = 0);
+
+	// The house look (docs/claude/ui-style.md), taken from the lobby console when the tree is built.
+	FTSLobbyConsoleStyle Style;
 };

@@ -19,7 +19,9 @@
 #include "Tank_Sim_V2.h"
 #include "TimerManager.h"
 #include "UI/TSCommanderScreenWidget.h"
+#include "UI/TSHostDockWidget.h"
 #include "UI/TSHostVoicePanelWidget.h"
+#include "UI/TSHostAIPanelWidget.h"
 #include "Voice/TSVoiceRouterSubsystem.h"
 #include "Voice/TSVoiceSubsystem.h"
 #include "UI/TSRoleDebugWidget.h"
@@ -36,6 +38,10 @@
 #include "Tank/TSTankControlComponent.h"
 #include "Tank/TSTankCrewComponent.h"
 #include "Tank/TSTankWeaponComponent.h"
+#include "Tank/TSTankAIComponent.h"
+#include "Tank/TSAITankSpawner.h"
+#include "EngineUtils.h"
+#include "GameFramework/ProjectileMovementComponent.h"
 
 #include "UObject/ConstructorHelpers.h"
 
@@ -100,6 +106,8 @@ void ATSTankPlayerController::ApplyLocalUIForCurrentMap()
 
 	RefreshCommanderScreen();
 	RefreshHostVoicePanel();
+	RefreshHostAIPanel();
+	RefreshHostDock();
 
 	// The host arrives needing to assign crews; everyone else arrives needing to play.
 	SetLobbyConsoleFocused(bFocusLobbyConsoleOnArrivalForHost && IsMatchHost());
@@ -115,6 +123,22 @@ void ATSTankPlayerController::SetupInputComponent()
 		// anything a pawn binds to the same key.
 		FInputKeyBinding& Binding = InputComponent->BindKey(LobbyConsoleFocusKey, IE_Pressed, this, &ATSTankPlayerController::ToggleLobbyConsoleFocus);
 		Binding.bConsumeInput = false;
+	}
+
+	if (InputComponent)
+	{
+		// World clicks for the instructor AI tool. Does nothing unless the tool is waiting for one, and
+		// clicks on a widget never reach here (Slate handles them first).
+		InputComponent->BindKey(EKeys::LeftMouseButton, IE_Pressed, this, &ATSTankPlayerController::HandleWorldClick).bConsumeInput = false;
+		InputComponent->BindKey(EKeys::RightMouseButton, IE_Pressed, this, &ATSTankPlayerController::HandleWorldRightClick).bConsumeInput = false;
+		InputComponent->BindKey(EKeys::Enter, IE_Pressed, this, &ATSTankPlayerController::HandleAIToolConfirmKey).bConsumeInput = false;
+		InputComponent->BindKey(EKeys::Escape, IE_Pressed, this, &ATSTankPlayerController::HandleAIToolCancelKey).bConsumeInput = false;
+
+		// The host dock's shortcuts. Each does nothing unless this player has the dock.
+		InputComponent->BindKey(EKeys::One, IE_Pressed, this, &ATSTankPlayerController::HandleDockCrewKey).bConsumeInput = false;
+		InputComponent->BindKey(EKeys::Two, IE_Pressed, this, &ATSTankPlayerController::HandleDockAITroopsKey).bConsumeInput = false;
+		InputComponent->BindKey(EKeys::Three, IE_Pressed, this, &ATSTankPlayerController::HandleDockCommandNetKey).bConsumeInput = false;
+		InputComponent->BindKey(EKeys::H, IE_Pressed, this, &ATSTankPlayerController::HandleDockCleanKey).bConsumeInput = false;
 	}
 
 	if (InputComponent && PlayModeToggleKey.IsValid())
@@ -1088,6 +1112,9 @@ void ATSTankPlayerController::RefreshHostPanelPlacement()
 		return;
 	}
 
+	// The dock first: leaving for a headset removes it, and it hands the panels back unmoved.
+	RefreshHostDock();
+
 	// A non-null pointer means the panel is wanted (hiding one nulls it), so re-present whatever
 	// exists: the host just changed body, and the panel has to follow into (or out of) the headset.
 	if (RoleDebugWidget)
@@ -1284,6 +1311,21 @@ void ATSTankPlayerController::BeginPlay()
 		{
 			GetWorldTimerManager().SetTimer(AutoSessionTimerHandle, this, &ATSTankPlayerController::RunAutoSession, 2.f, false);
 		}
+
+		// AI troops for an unattended listen-server run (host only; logged and ignored on a client).
+		if (GetWorld() && !FString(GetWorld()->URL.GetOption(TEXT("TSAutoAI="), TEXT(""))).IsEmpty())
+		{
+			const float Delay = FMath::Max(0.1f, FCString::Atof(GetWorld()->URL.GetOption(TEXT("TSAutoAIDelay="), TEXT("5"))));
+			GetWorldTimerManager().SetTimer(AutoAITimerHandle, this, &ATSTankPlayerController::RunAutoAI, Delay, false);
+		}
+		if (GetWorld())
+		{
+			const float StatusEvery = FCString::Atof(GetWorld()->URL.GetOption(TEXT("TSAutoAIStatus="), TEXT("0")));
+			if (StatusEvery > 0.f)
+			{
+				GetWorldTimerManager().SetTimer(AutoAIStatusTimerHandle, this, &ATSTankPlayerController::TSAIStatus, StatusEvery, true, StatusEvery);
+			}
+		}
 #endif
 	}
 }
@@ -1404,6 +1446,39 @@ void ATSTankPlayerController::RunAutoSession()
 #endif
 }
 
+void ATSTankPlayerController::RunAutoAI()
+{
+#if !UE_BUILD_SHIPPING
+	if (!GetWorld())
+	{
+		return;
+	}
+	if (!HasAuthority() || !IsLocalController())
+	{
+		UE_LOG(LogTankSim, Warning, TEXT("TSAutoAI: ignored - AI tanks are spawned by the host. Pass it on the server's URL."));
+		return;
+	}
+
+	// One troop per ';'. Fields: x,y,yaw,count,formation,side,difficulty,tank (trailing ones optional).
+	TArray<FString> Troops;
+	FString(GetWorld()->URL.GetOption(TEXT("TSAutoAI="), TEXT(""))).ParseIntoArray(Troops, TEXT(";"));
+	for (const FString& Troop : Troops)
+	{
+		TArray<FString> F;
+		Troop.ParseIntoArray(F, TEXT(","), false);
+		if (F.Num() < 3)
+		{
+			UE_LOG(LogTankSim, Warning, TEXT("TSAutoAI: '%s' needs at least x,y,yaw."), *Troop);
+			continue;
+		}
+		auto Field = [&F](int32 Index) { return F.IsValidIndex(Index) ? F[Index].TrimStartAndEnd() : FString(); };
+		UE_LOG(LogTankSim, Log, TEXT("TSAutoAI: spawning troop '%s'."), *Troop);
+		TSSpawnAIAt(FCString::Atof(*Field(0)), FCString::Atof(*Field(1)), FCString::Atof(*Field(2)),
+			Field(3).IsEmpty() ? 3 : FCString::Atoi(*Field(3)), Field(4), Field(5), Field(6), Field(7));
+	}
+#endif
+}
+
 void ATSTankPlayerController::TSHost()
 {
 #if !UE_BUILD_SHIPPING
@@ -1452,6 +1527,8 @@ void ATSTankPlayerController::HandleAssignmentChanged()
 	RefreshRoleDebugWidget();
 	RefreshCommanderScreen();
 	RefreshHostVoicePanel();
+	RefreshHostAIPanel();
+	RefreshHostDock();
 
 	// A Commander changing station (or losing the seat) changes whether the cursor should be up.
 	ApplyInputModeForLocalState();
@@ -2721,4 +2798,453 @@ void ATSTankPlayerController::TSVoiceStatus()
 	}
 	UE_LOG(LogTankSim, Log, TEXT("===== end TSVoiceStatus ====="));
 #endif
+}
+
+// ---------------------------------------------------------------------------------------------
+// AI tank console commands
+// ---------------------------------------------------------------------------------------------
+
+void ATSTankPlayerController::TSSpawnAI(int32 Count, const FString& Formation, float DistanceMetres, const FString& Side, const FString& Difficulty, const FString& Tank)
+{
+#if !UE_BUILD_SHIPPING
+	if (!HasAuthority())
+	{
+		UE_LOG(LogTankSim, Warning, TEXT("TSSpawnAI: run this on the host - AI tanks are spawned by the server."));
+		return;
+	}
+
+	ETSAIFormation Form = ETSAIFormation::Wedge;
+	if (!Formation.IsEmpty() && !UTSTankAIComponent::FormationFromString(Formation, Form))
+	{
+		UE_LOG(LogTankSim, Warning, TEXT("TSSpawnAI: unknown formation '%s' (column|line|wedge|echelonleft|echelonright)."), *Formation);
+		return;
+	}
+
+	ETSTeamId Team = ETSTeamId::None;
+	const FString SideUpper = Side.TrimStartAndEnd().ToUpper();
+	if (SideUpper == TEXT("A")) { Team = ETSTeamId::TeamA; }
+	else if (SideUpper == TEXT("B")) { Team = ETSTeamId::TeamB; }
+	else if (SideUpper == TEXT("C")) { Team = ETSTeamId::TeamC; }
+	else if (SideUpper == TEXT("D")) { Team = ETSTeamId::TeamD; }
+	else if (!SideUpper.IsEmpty() && SideUpper != TEXT("OPFOR"))
+	{
+		UE_LOG(LogTankSim, Warning, TEXT("TSSpawnAI: unknown side '%s' (opfor|A|B|C|D)."), *Side);
+		return;
+	}
+
+	UTSTankAIComponent* Settings = NewObject<UTSTankAIComponent>(this);
+	ETSAIDifficulty Skill = ETSAIDifficulty::Adaptive;
+	if (!Difficulty.IsEmpty() && !UTSTankAIComponent::DifficultyFromString(Difficulty, Skill))
+	{
+		UE_LOG(LogTankSim, Warning, TEXT("TSSpawnAI: unknown difficulty '%s' (basic|adaptive|elite)."), *Difficulty);
+		return;
+	}
+	Settings->Difficulty = Skill;
+
+	const TSubclassOf<APawn> TankClass = ATSAITankSpawner::ResolveAITankClass(Tank);
+	if (!TankClass)
+	{
+		UE_LOG(LogTankSim, Warning, TEXT("TSSpawnAI: unknown tank '%s' (t90|leopard2a7|m1a2|merkava|proxy|vk1602)."), *Tank);
+		return;
+	}
+
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	GetPlayerViewPoint(ViewLocation, ViewRotation);
+
+	const float Distance = (DistanceMetres > 0.f ? DistanceMetres : 150.f) * 100.f;
+	const FVector Flat = FRotator(0.f, ViewRotation.Yaw, 0.f).Vector();
+	// Facing back at the viewer, so the troop drives towards the player.
+	const FTransform Origin = bHasPendingAISpawnOrigin ? PendingAISpawnOrigin
+		: FTransform(FRotator(0.f, ViewRotation.Yaw + 180.f, 0.f), ViewLocation + Flat * Distance);
+
+	const TArray<APawn*> Tanks = ATSAITankSpawner::SpawnAITroop(GetWorld(), TankClass, Origin,
+		Count > 0 ? Count : 3, Form, 1500.f, Team, {}, true, Settings);
+	UE_LOG(LogTankSim, Log, TEXT("TSSpawnAI: %d tank(s) in %s at %s."), Tanks.Num(),
+		*UTSTankAIComponent::FormationToString(Form), *Origin.GetLocation().ToCompactString());
+#endif
+}
+
+void ATSTankPlayerController::TSAITakeCover()
+{
+#if !UE_BUILD_SHIPPING
+	if (!HasAuthority())
+	{
+		return;
+	}
+	TArray<AActor*> Tanks;
+	for (TActorIterator<ATSTankControllerBase> It(GetWorld()); It; ++It)
+	{
+		if (!UTSTankAIComponent::IsTankDestroyed(*It)) { Tanks.Add(*It); }
+	}
+	for (AActor* Tank : Tanks)
+	{
+		UTSTankAIComponent* AI = Tank->FindComponentByClass<UTSTankAIComponent>();
+		if (!AI) { continue; }
+		AActor* Nearest = nullptr;
+		for (AActor* Other : Tanks)
+		{
+			if (Other != Tank && (!Nearest || FVector::DistSquared(Other->GetActorLocation(), Tank->GetActorLocation())
+				< FVector::DistSquared(Nearest->GetActorLocation(), Tank->GetActorLocation())))
+			{
+				Nearest = Other;
+			}
+		}
+		AI->OrderTakeCover(Nearest, TEXT("ordered"));
+	}
+#endif
+}
+
+void ATSTankPlayerController::TSAIMorale(float Value, const FString& Side)
+{
+#if !UE_BUILD_SHIPPING
+	if (!HasAuthority())
+	{
+		return;
+	}
+	for (TActorIterator<ATSTankControllerBase> It(GetWorld()); It; ++It)
+	{
+		UTSTankAIComponent* AI = It->FindComponentByClass<UTSTankAIComponent>();
+		if (!AI)
+		{
+			continue;
+		}
+		const int32 TeamIndex = UTSTankAIComponent::GetEffectiveTeam(*It);
+		const bool bOpfor = AI->Team == ETSTeamId::None;
+		const bool bMatch = Side.IsEmpty()
+			|| (Side.Equals(TEXT("opfor"), ESearchCase::IgnoreCase) && bOpfor)
+			|| (!bOpfor && Side.Len() == 1 && TeamIndex == static_cast<int32>(FChar::ToUpper(Side[0]) - TEXT('A')) + 1);
+		if (bMatch)
+		{
+			AI->SetMorale(Value);
+		}
+	}
+#endif
+}
+
+void ATSTankPlayerController::TSAIReposition()
+{
+#if !UE_BUILD_SHIPPING
+	if (!HasAuthority())
+	{
+		return;
+	}
+	for (TActorIterator<ATSTankControllerBase> It(GetWorld()); It; ++It)
+	{
+		if (UTSTankAIComponent* AI = It->FindComponentByClass<UTSTankAIComponent>())
+		{
+			AI->OrderReposition(TEXT("ordered"), true);
+		}
+	}
+#endif
+}
+
+void ATSTankPlayerController::TSSpawnAIAt(float X, float Y, float YawDegrees, int32 Count, const FString& Formation, const FString& Side, const FString& Difficulty, const FString& Tank)
+{
+#if !UE_BUILD_SHIPPING
+	PendingAISpawnOrigin = FTransform(FRotator(0.f, YawDegrees, 0.f), FVector(X, Y, 0.f));
+	bHasPendingAISpawnOrigin = true;
+	TSSpawnAI(Count, Formation, 0.f, Side, Difficulty, Tank);
+	bHasPendingAISpawnOrigin = false;
+#endif
+}
+
+void ATSTankPlayerController::TSAIFormation(const FString& Formation)
+{
+#if !UE_BUILD_SHIPPING
+	ETSAIFormation Form;
+	if (!HasAuthority() || !UTSTankAIComponent::FormationFromString(Formation, Form))
+	{
+		UE_LOG(LogTankSim, Warning, TEXT("TSAIFormation <column|line|wedge|echelonleft|echelonright>, on the host."));
+		return;
+	}
+	int32 Changed = 0;
+	for (TActorIterator<APawn> It(GetWorld()); It; ++It)
+	{
+		if (UTSTankAIComponent* AI = It->FindComponentByClass<UTSTankAIComponent>())
+		{
+			AI->SetFormation(Form);
+			++Changed;
+		}
+	}
+	UE_LOG(LogTankSim, Log, TEXT("TSAIFormation: %d AI tank(s) now in %s."), Changed, *UTSTankAIComponent::FormationToString(Form));
+#endif
+}
+
+void ATSTankPlayerController::TSAIStatus()
+{
+#if !UE_BUILD_SHIPPING
+	if (!HasAuthority())
+	{
+		// The AI component is server-only, so a client cannot tell an AI tank from a crewed one by
+		// component. List every tank by what replicates to THIS machine: position, turret, gun, drive
+		// input, aim point, reload and the Blueprint's Destroyed flag. Shells in flight are counted too.
+		int32 NumTanks = 0;
+		for (TActorIterator<ATSTankControllerBase> It(GetWorld()); It; ++It)
+		{
+			++NumTanks;
+			const UTSTankControlComponent* Control = It->FindComponentByClass<UTSTankControlComponent>();
+			const UTSTankWeaponComponent* Weapon = It->FindComponentByClass<UTSTankWeaponComponent>();
+			const FVector2D Drive = Control ? Control->GetCurrentDriveInput() : FVector2D::ZeroVector;
+			UE_LOG(LogTankSim, Log, TEXT("TSAIStatus(client): %s loc=%s turretYaw=%.1f gunPitch=%.1f drive=(%.2f,%.2f) aim=%s reloading=%d destroyed=%d wrecked=%d hullVisible=%d"),
+				*It->GetName(), *It->GetActorLocation().ToCompactString(),
+				It->TurretsRot.Num() > 0 ? It->TurretsRot[0].Yaw : 0.f,
+				It->GunsRot.Num() > 0 ? It->GunsRot[0].Pitch : 0.f,
+				Drive.X, Drive.Y,
+				Weapon ? *FVector(Weapon->GetCurrentAimPoint()).ToCompactString() : TEXT("-"),
+				Weapon && Weapon->IsReloading() ? 1 : 0,
+				UTSTankAIComponent::IsTankDestroyed(*It) ? 1 : 0,
+				It->IsWrecked() ? 1 : 0,
+				It->GetMesh() && It->GetMesh()->IsVisible() ? 1 : 0);
+		}
+		int32 NumShells = 0;
+		for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+		{
+			if (It->FindComponentByClass<UProjectileMovementComponent>()) { ++NumShells; }
+		}
+		UE_LOG(LogTankSim, Log, TEXT("TSAIStatus(client): %d tank(s), %d projectile(s) in flight on this client."), NumTanks, NumShells);
+		return;
+	}
+
+	int32 Num = 0;
+	for (TActorIterator<APawn> It(GetWorld()); It; ++It)
+	{
+		const UTSTankAIComponent* AI = It->FindComponentByClass<UTSTankAIComponent>();
+		if (!AI)
+		{
+			continue;
+		}
+		++Num;
+		UE_LOG(LogTankSim, Log, TEXT("TSAIStatus: %s state=%s target=%s leader=%s slot=%d [%s] loc=%s"),
+			*It->GetName(), *StaticEnum<ETSAIState>()->GetNameStringByValue(static_cast<int64>(AI->GetState())),
+			*GetNameSafe(AI->GetCurrentTarget()), *GetNameSafe(AI->FormationLeader), AI->FormationSlot,
+			*AI->DescribeOdds(), *It->GetActorLocation().ToCompactString());
+	}
+	UE_LOG(LogTankSim, Log, TEXT("TSAIStatus: %d AI tank(s)%s."), Num, HasAuthority() ? TEXT("") : TEXT(" (client: run on the host for live state)"));
+#endif
+}
+
+void ATSTankPlayerController::TSClearAI()
+{
+#if !UE_BUILD_SHIPPING
+	if (!HasAuthority())
+	{
+		return;
+	}
+	TArray<APawn*> ToDestroy;
+	for (TActorIterator<APawn> It(GetWorld()); It; ++It)
+	{
+		if (It->FindComponentByClass<UTSTankAIComponent>())
+		{
+			ToDestroy.Add(*It);
+		}
+	}
+	for (APawn* P : ToDestroy)
+	{
+		P->Destroy();
+	}
+	UE_LOG(LogTankSim, Log, TEXT("TSClearAI: removed %d AI tank(s)."), ToDestroy.Num());
+#endif
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Instructor AI troops
+// ---------------------------------------------------------------------------------------------------
+
+void ATSTankPlayerController::RefreshHostDock()
+{
+	if (!IsLocalController())
+	{
+		return;
+	}
+
+	const UTSUISubsystem* UI = GetUISubsystem();
+	const bool bWant = bShowHostDockForHost && IsMatchHost() && !(UI && UI->IsCurrentMapMenuMap())
+		&& !UTSVRModeLibrary::IsVRModeActive();
+
+	if (HostDockWidget && (!bWant || HostDockWidget->GetWorld() != GetWorld()))
+	{
+		HostDockWidget->RemoveFromParent();
+		HostDockWidget = nullptr;
+	}
+	if (bWant && !HostDockWidget)
+	{
+		HostDockWidget = CreateWidget<UTSHostDockWidget>(this, UTSHostDockWidget::StaticClass());
+		if (HostDockWidget)
+		{
+			HostDockWidget->AddToViewport(HostDockZOrder);
+		}
+	}
+}
+
+void ATSTankPlayerController::HandleDockCrewKey()
+{
+	if (HostDockWidget) { HostDockWidget->TogglePanel(ETSHostPanel::Crew); }
+}
+
+void ATSTankPlayerController::HandleDockAITroopsKey()
+{
+	if (HostDockWidget) { HostDockWidget->TogglePanel(ETSHostPanel::AITroops); }
+}
+
+void ATSTankPlayerController::HandleDockCommandNetKey()
+{
+	if (HostDockWidget) { HostDockWidget->TogglePanel(ETSHostPanel::CommandNet); }
+}
+
+void ATSTankPlayerController::HandleDockCleanKey()
+{
+	if (HostDockWidget) { HostDockWidget->ToggleCleanHud(); }
+}
+
+void ATSTankPlayerController::RefreshHostAIPanel()
+{
+	if (!IsLocalController())
+	{
+		return;
+	}
+
+	const UTSUISubsystem* UI = GetUISubsystem();
+	const bool bWant = bShowHostAIPanelForHost && IsMatchHost() && !(UI && UI->IsCurrentMapMenuMap())
+		&& !UTSVRModeLibrary::IsVRModeActive();
+
+	// Seamless travel reuses this controller; a widget built for the world just left must go.
+	if (HostAIPanelWidget && (!bWant || HostAIPanelWidget->GetWorld() != GetWorld()))
+	{
+		HostAIPanelWidget->RemoveFromParent();
+		HostAIPanelWidget = nullptr;
+	}
+	if (bWant && !HostAIPanelWidget)
+	{
+		HostAIPanelWidget = CreateWidget<UTSHostAIPanelWidget>(this, UTSHostAIPanelWidget::StaticClass());
+		if (HostAIPanelWidget)
+		{
+			HostAIPanelWidget->AddToViewport(HostAIPanelZOrder);
+		}
+	}
+}
+
+FTSLobbyConsoleStyle ATSTankPlayerController::GetLobbyConsoleStyle() const
+{
+	if (RoleDebugWidget)
+	{
+		return RoleDebugWidget->GetConsoleStyle();
+	}
+	// Loaded here if the console has not been shown yet (never in a constructor - RULE 2).
+	if (const UClass* ConsoleClass = TSoftClassPtr<UTSRoleDebugWidget>(HostLobbyConsoleClass).LoadSynchronous())
+	{
+		return GetDefault<UTSRoleDebugWidget>(ConsoleClass)->GetConsoleStyle();
+	}
+	return FTSLobbyConsoleStyle();
+}
+
+bool ATSTankPlayerController::TraceWorldPoint(FHitResult& OutHit) const
+{
+	if (bShowMouseCursor)
+	{
+		return GetHitResultUnderCursor(ECC_Visibility, false, OutHit);
+	}
+
+	// No cursor: aim along the centre of the view.
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	GetPlayerViewPoint(ViewLocation, ViewRotation);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TSHostAIClick), false, GetPawn());
+	return GetWorld()->LineTraceSingleByChannel(OutHit, ViewLocation, ViewLocation + ViewRotation.Vector() * 500000.f, ECC_Visibility, Params);
+}
+
+bool ATSTankPlayerController::IsCursorOverHostUI() const
+{
+	// No cursor: clicks land at the centre of the view, wherever the mouse happens to be.
+	return bShowMouseCursor && HostDockWidget && HostDockWidget->IsCursorOverUI();
+}
+
+void ATSTankPlayerController::HandleWorldClick()
+{
+	if (!HostAIPanelWidget || !HostAIPanelWidget->WantsWorldClick() || IsCursorOverHostUI())
+	{
+		return;
+	}
+	FHitResult Hit;
+	const bool bHit = TraceWorldPoint(Hit);
+	HostAIPanelWidget->HandleWorldClick(Hit.ImpactPoint, bHit, Hit.GetActor());
+}
+
+void ATSTankPlayerController::HandleWorldRightClick()
+{
+	if (HostAIPanelWidget && !IsCursorOverHostUI())
+	{
+		HostAIPanelWidget->HandleUndo();
+	}
+}
+
+void ATSTankPlayerController::HandleAIToolConfirmKey()
+{
+	if (HostAIPanelWidget)
+	{
+		HostAIPanelWidget->HandleConfirm();
+	}
+}
+
+void ATSTankPlayerController::HandleAIToolCancelKey()
+{
+	if (HostAIPanelWidget)
+	{
+		HostAIPanelWidget->HandleCancel();
+	}
+}
+
+void ATSTankPlayerController::ServerHostSpawnAITroop_Implementation(const FTSHostAITroopRequest& Request)
+{
+	// Re-checked here, not just on the panel: a Server RPC's HasAuthority() is trivially true.
+	if (!IsMatchHost())
+	{
+		UE_LOG(LogTankSim, Warning, TEXT("ServerHostSpawnAITroop refused - %s is not the host."), *GetNameSafe(this));
+		return;
+	}
+	ATSAITankSpawner::SpawnHostTroop(GetWorld(), Request);
+}
+
+bool ATSTankPlayerController::ServerHostSpawnAITroop_Validate(const FTSHostAITroopRequest& Request)
+{
+	return Request.Route.Num() <= 64;
+}
+
+void ATSTankPlayerController::ServerHostRemoveAITroop_Implementation(APawn* TroopTank)
+{
+	if (IsMatchHost())
+	{
+		ATSAITankSpawner::RemoveTroop(TroopTank);
+	}
+}
+
+bool ATSTankPlayerController::ServerHostRemoveAITroop_Validate(APawn* TroopTank)
+{
+	return true;
+}
+
+void ATSTankPlayerController::ServerHostSetAITroopSkill_Implementation(APawn* TroopTank, ETSAIDifficulty NewDifficulty)
+{
+	if (IsMatchHost())
+	{
+		ATSAITankSpawner::SetTroopDifficulty(TroopTank, NewDifficulty);
+	}
+}
+
+bool ATSTankPlayerController::ServerHostSetAITroopSkill_Validate(APawn* TroopTank, ETSAIDifficulty NewDifficulty)
+{
+	return NewDifficulty != ETSAIDifficulty::Custom;
+}
+
+void ATSTankPlayerController::ServerHostRemoveAllAI_Implementation()
+{
+	if (IsMatchHost())
+	{
+		ATSAITankSpawner::RemoveAllAI(GetWorld());
+	}
+}
+
+bool ATSTankPlayerController::ServerHostRemoveAllAI_Validate()
+{
+	return true;
 }
