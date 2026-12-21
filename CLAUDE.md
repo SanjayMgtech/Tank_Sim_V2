@@ -294,9 +294,8 @@ and map work goes through MCP and loads none of them: read the matching file fir
 | Blueprint -> C++ port | [docs/claude/bp-port.md](docs/claude/bp-port.md) | moving any BP variable/function onto `ATSTankControllerBase`; touching per-tank overrides |
 | Game framework / match flow | [docs/claude/framework-flow.md](docs/claude/framework-flow.md) | GameMode, host/team/role assignment, tank spawn, spawn points, firing, team privacy |
 | Multiplayer + turret replication | [docs/claude/multiplayer-turret.md](docs/claude/multiplayer-turret.md) | anything replicated or RPC-based; the turret aim path; HUD guards |
-| Crew stations + tank interior | [docs/claude/crew-tank.md](docs/claude/crew-tank.md) | seats, role inputs, periscope captures, interior AnimBP, Chaos input flag |
+| **Tank interior + crew** (index) | [docs/claude/interior/README.md](docs/claude/interior/README.md) | seats, stations, interior meshes/AnimBPs, driver levers and pedals, VR hands, role inputs, Chaos input flag, tank water - small linked files, start at the index |
 | VR modes + input | [docs/claude/vr.md](docs/claude/vr.md) | any VR pawn, play mode, XR binding, IMC/Input Action, VR menus |
-| VR hands + manual driving | [docs/claude/vr-hands-driving.md](docs/claude/vr-hands-driving.md) | hand meshes/poses/poke, hand tracking, levers and pedals, haptics, VR gunner aim |
 | Testing | [docs/claude/testing.md](docs/claude/testing.md) | writing/running `TankSim.*` tests or two-process listen-server runs |
 | LAN sessions / cross-PC | [docs/claude/networking-sessions.md](docs/claude/networking-sessions.md) | session create/find/join, packaged multi-PC problems |
 | Commander screen | [docs/claude/commander-screen.md](docs/claude/commander-screen.md) | radar, attitude dial, vision modes |

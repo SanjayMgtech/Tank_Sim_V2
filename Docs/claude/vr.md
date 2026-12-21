@@ -532,7 +532,7 @@ that is itself the failure** — OpenXR is ignoring it for the same reason.
 pie_inject_input_action  IA_Drive  (0.0, 1.0)   -> throttle 1.0, steering 0.0
 pie_inject_input_action  IA_Drive  (1.0, 0.0)   -> throttle 0.0, steering 1.0
 ```
-**Caveat, already recorded in [crew-tank.md](crew-tank.md):** injecting an ACTION skips the key layer entirely, so this
+**Caveat, already recorded in [interior/crew-input.md](interior/crew-input.md):** injecting an ACTION skips the key layer entirely, so this
 validates the pawn's consumption of X/Y, *not* the stick bindings. T1 covers the key layer.
 
 **T5 — Human, in the headset.** The only test that proves the whole chain end to end:

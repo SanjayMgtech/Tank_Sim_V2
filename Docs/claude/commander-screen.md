@@ -109,7 +109,7 @@ decent approximation and not the real thing.
 ### The feed always shows the LOCAL player's own seat, and that is not a limitation
 The tank deliberately runs exactly one capture per machine, for the seat the person at that machine
 occupies (that policy, and why the render targets being shared assets makes it a correctness
-requirement rather than an optimisation, is documented in [crew-tank.md](crew-tank.md), *Crew station views*). Pointing the widget at another station
+requirement rather than an optimisation, is documented in [interior/crew-stations.md](interior/crew-stations.md), *Station view captures*). Pointing the widget at another station
 would display whatever stale frame that render target last held - a frozen image, which reads as a
 bug. So the widget offers no station selector.
 

@@ -3,7 +3,9 @@
 Crew pawns (desktop / VR), host pawns, the player controller and player state. Notes loaded automatically:
 
 @../../../docs/claude/vr.md
-@../../../docs/claude/vr-hands-driving.md
+@../../../docs/claude/interior/README.md
 
 Also relevant: [framework-flow.md](../../../docs/claude/framework-flow.md) (who possesses what, assignment RPCs),
-[crew-tank.md](../../../docs/claude/crew-tank.md) (seats, role inputs), [testing.md](../../../docs/claude/testing.md) (the `TS*` console commands).
+the interior notes - [crew-stations.md](../../../docs/claude/interior/crew-stations.md) (seats),
+[crew-input.md](../../../docs/claude/interior/crew-input.md) (role inputs), [vr-hands.md](../../../docs/claude/interior/vr-hands.md),
+[driver-controls.md](../../../docs/claude/interior/driver-controls.md) - and [testing.md](../../../docs/claude/testing.md) (the `TS*` console commands).

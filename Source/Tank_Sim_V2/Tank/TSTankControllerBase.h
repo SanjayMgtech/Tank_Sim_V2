@@ -724,6 +724,37 @@ public:
 	// its tick against the pawn is not worth the risk to fix a problem it does not have.
 	void SyncInteriorMeshTickToPawn();
 
+public:
+	// --- Crew-only interior (real-size interiors) -------------------------------------------------
+	// A real-size interior is bigger than the hull, so it cannot be drawn for everyone. Per MACHINE:
+	//  - the interior is drawn only where the local player crews THIS tank (everyone else, AI tanks
+	//    and the host included, never sees it poking through the hull);
+	//  - that local crew's own eye view hides the hull (APlayerController::HiddenPrimitiveComponents,
+	//    so sight and periscope captures still see it, and the hull keeps casting its shadow).
+	// Components named here, plus everything attached below them, are "interior". EMPTY = off: a tank
+	// whose interior still fits inside its hull keeps the old always-visible behaviour.
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Crew Station")
+	TArray<FName> CrewOnlyInteriorComponents;
+
+	// True on this machine when its local player is crew of this tank (updated on a short timer).
+	UFUNCTION(BlueprintPure, Category = "Tank Simulation|Crew Station")
+	bool IsLocalPlayerCrewOfThisTank() const { return bLocalCrewInteriorShown; }
+
+	// Static and pure so it can be unit tested: is Primitive part of the interior (named or below one)?
+	static bool IsInteriorComponent(const USceneComponent* Component, const TArray<FName>& InteriorNames);
+
+private:
+	void UpdateCrewOnlyInterior();
+	void ApplyCrewOnlyInterior(bool bLocalCrew, class APlayerController* LocalPC);
+
+	FTimerHandle CrewOnlyInteriorTimerHandle;
+	bool bCrewOnlyInteriorApplied = false;
+	bool bLocalCrewInteriorShown = false;
+	TWeakObjectPtr<class APlayerController> HullHiddenForPC;
+	TArray<TWeakObjectPtr<class UPrimitiveComponent>> HullHiddenComponents;
+
+public:
+
 	// Smoothed toward CurrentDriveInput every frame; read by the interior AnimBP through the
 	// GetInterior*Alpha accessors above. Driven from Tick, which is declared once, above.
 	void UpdateInteriorControlState(float DeltaTime);

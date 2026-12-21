@@ -360,6 +360,16 @@ void ATSTankControllerBase::BeginPlay()
 	AttachTurretCrewSeats();
 	SyncInteriorMeshTickToPawn();
 	InitialiseCrewViewCaptures();
+
+	// Crew-only interior: decided per machine, so every machine runs it (a dedicated server has no
+	// local player and simply hides the interior). Polled, because the local player's assigned tank
+	// changes through several replicated paths and a poll cannot miss one.
+	if (CrewOnlyInteriorComponents.Num() > 0)
+	{
+		UpdateCrewOnlyInterior();
+		GetWorldTimerManager().SetTimer(CrewOnlyInteriorTimerHandle, this,
+			&ATSTankControllerBase::UpdateCrewOnlyInterior, 0.25f, true);
+	}
 	ResolveCommanderCameraSocket();
 
 	// Puts the warning lights into the state this tank spawned with - OFF unless the host had already
@@ -933,6 +943,98 @@ void ATSTankControllerBase::SyncInteriorMeshTickToPawn()
 		UE_LOG(LogTankSim, Log, TEXT("[Tank] %s: '%s' now ticks after the pawn (removes the interior anim frame lag)."),
 			*GetName(), *MeshComp->GetName());
 	}
+}
+
+bool ATSTankControllerBase::IsInteriorComponent(const USceneComponent* Component, const TArray<FName>& InteriorNames)
+{
+	for (const USceneComponent* It = Component; It; It = It->GetAttachParent())
+	{
+		if (InteriorNames.Contains(It->GetFName()))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+void ATSTankControllerBase::UpdateCrewOnlyInterior()
+{
+	APlayerController* LocalPC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	if (LocalPC && !LocalPC->IsLocalController())
+	{
+		LocalPC = nullptr;
+	}
+	const ATSTankPlayerState* PS = LocalPC ? LocalPC->GetPlayerState<ATSTankPlayerState>() : nullptr;
+	const bool bLocalCrew = PS && PS->GetAssignedTank() == this;
+
+	if (bCrewOnlyInteriorApplied && bLocalCrew == bLocalCrewInteriorShown && LocalPC == HullHiddenForPC.Get())
+	{
+		return;
+	}
+	if (bCrewOnlyInteriorApplied && !bLocalCrew && bLocalCrew == bLocalCrewInteriorShown)
+	{
+		return; // not crew before or now: only the PC changed, and nothing is hidden from it
+	}
+	ApplyCrewOnlyInterior(bLocalCrew, LocalPC);
+}
+
+void ATSTankControllerBase::ApplyCrewOnlyInterior(bool bLocalCrew, APlayerController* LocalPC)
+{
+	// Undo the previous hull hiding first, whoever it was applied to.
+	if (APlayerController* OldPC = HullHiddenForPC.Get())
+	{
+		for (const TWeakObjectPtr<UPrimitiveComponent>& Weak : HullHiddenComponents)
+		{
+			OldPC->HiddenPrimitiveComponents.Remove(Weak);
+		}
+	}
+	HullHiddenComponents.Reset();
+	HullHiddenForPC = nullptr;
+
+	TArray<UPrimitiveComponent*> Primitives;
+	GetComponents<UPrimitiveComponent>(Primitives);
+
+	int32 NumInterior = 0;
+	for (UPrimitiveComponent* Prim : Primitives)
+	{
+		if (!Prim)
+		{
+			continue;
+		}
+		if (IsInteriorComponent(Prim, CrewOnlyInteriorComponents))
+		{
+			// Local (non-replicated) visibility: this machine only.
+			Prim->SetVisibility(bLocalCrew, /*bPropagateToChildren*/ false);
+			++NumInterior;
+		}
+		else if (bLocalCrew && LocalPC)
+		{
+			// Hidden in THIS player's eye view only. Sight / periscope captures still draw it. The
+			// shadow is kept by bCastHiddenShadow.
+			Prim->SetCastHiddenShadow(true);
+			LocalPC->HiddenPrimitiveComponents.AddUnique(Prim);
+			HullHiddenComponents.Add(Prim);
+		}
+	}
+
+	if (NumInterior == 0)
+	{
+		UE_LOG(LogTankSim, Warning,
+			TEXT("[Interior] %s: CrewOnlyInteriorComponents names no component on this tank (%d names) - ")
+			TEXT("nothing is treated as interior. Check the names in the tank Blueprint."),
+			*GetName(), CrewOnlyInteriorComponents.Num());
+	}
+
+	if (bLocalCrew && LocalPC)
+	{
+		HullHiddenForPC = LocalPC;
+	}
+	bLocalCrewInteriorShown = bLocalCrew;
+	bCrewOnlyInteriorApplied = true;
+
+	UE_LOG(LogTankSim, Log, TEXT("[Interior] %s: local crew=%s - interior %s (%d parts), hull hidden from own view: %d parts."),
+		*GetName(), bLocalCrew ? TEXT("yes") : TEXT("no"), bLocalCrew ? TEXT("shown") : TEXT("hidden"),
+		NumInterior, HullHiddenComponents.Num());
 }
 
 void ATSTankControllerBase::AttachTurretCrewSeats()

@@ -775,4 +775,36 @@ bool FTSVRHandMathsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// ------------------------------------------------------------------------------------------------
+// Crew-only interior: which components count as interior (named, or attached anywhere below one).
+// ------------------------------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FTSCrewOnlyInteriorClassifyTest,
+	"TankSim.Interior.CrewOnlyClassify",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTSCrewOnlyInteriorClassifyTest::RunTest(const FString& Parameters)
+{
+	UObject* Outer = GetTransientPackage();
+	USceneComponent* Hull = NewObject<USceneComponent>(Outer, TEXT("VehicleMesh"));
+	USceneComponent* Interior = NewObject<USceneComponent>(Outer, TEXT("Tank_SkeletalMesh"));
+	USceneComponent* Screen = NewObject<USceneComponent>(Outer, TEXT("GunnerScreen"));
+	USceneComponent* Deep = NewObject<USceneComponent>(Outer, TEXT("ScreenBezel"));
+	USceneComponent* Driver = NewObject<USceneComponent>(Outer, TEXT("DriverScreen"));
+	Interior->SetupAttachment(Hull);
+	Screen->SetupAttachment(Interior);
+	Deep->SetupAttachment(Screen);
+	Driver->SetupAttachment(Hull);
+
+	const TArray<FName> Names = { TEXT("Tank_SkeletalMesh"), TEXT("DriverScreen") };
+	TestFalse(TEXT("the hull root is not interior"), ATSTankControllerBase::IsInteriorComponent(Hull, Names));
+	TestTrue(TEXT("a named interior mesh is interior"), ATSTankControllerBase::IsInteriorComponent(Interior, Names));
+	TestTrue(TEXT("a child of the interior is interior"), ATSTankControllerBase::IsInteriorComponent(Screen, Names));
+	TestTrue(TEXT("a grandchild of the interior is interior"), ATSTankControllerBase::IsInteriorComponent(Deep, Names));
+	TestTrue(TEXT("a named part on the hull is interior"), ATSTankControllerBase::IsInteriorComponent(Driver, Names));
+	TestFalse(TEXT("an empty list makes nothing interior"), ATSTankControllerBase::IsInteriorComponent(Deep, TArray<FName>()));
+	TestFalse(TEXT("null is not interior"), ATSTankControllerBase::IsInteriorComponent(nullptr, Names));
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS
