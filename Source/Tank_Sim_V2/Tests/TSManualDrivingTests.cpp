@@ -807,4 +807,29 @@ bool FTSCrewOnlyInteriorClassifyTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// ------------------------------------------------------------------------------------------------
+// Interior dials: value -> needle angle on the printed scale.
+// ------------------------------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FTSInteriorGaugeAngleTest,
+	"TankSim.Interior.GaugeAngle",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTSInteriorGaugeAngleTest::RunTest(const FString& Parameters)
+{
+	FTSInteriorGauge Speed;
+	Speed.Source = ETSInteriorGaugeSource::SpeedKmh;
+	Speed.FullScaleValue = 60.f;
+	Speed.ZeroMarkAngle = -122.f;
+	Speed.FullMarkAngle = 118.f;
+	TestEqual(TEXT("zero sits on the first mark"), ATSTankControllerBase::ComputeGaugeAngle(Speed, 0.f), -122.f, 1e-3f);
+	TestEqual(TEXT("30 of 60 is half the sweep"), ATSTankControllerBase::ComputeGaugeAngle(Speed, 30.f), -2.f, 1e-3f);
+	TestEqual(TEXT("full scale sits on the last mark"), ATSTankControllerBase::ComputeGaugeAngle(Speed, 60.f), 118.f, 1e-3f);
+	TestEqual(TEXT("over full scale stops at the last mark"), ATSTankControllerBase::ComputeGaugeAngle(Speed, 500.f), 118.f, 1e-3f);
+	TestEqual(TEXT("negative stops at the first mark"), ATSTankControllerBase::ComputeGaugeAngle(Speed, -5.f), -122.f, 1e-3f);
+	Speed.FullScaleValue = 0.f;
+	TestTrue(TEXT("a zero full scale does not divide by zero"), FMath::IsFinite(ATSTankControllerBase::ComputeGaugeAngle(Speed, 1.f)));
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

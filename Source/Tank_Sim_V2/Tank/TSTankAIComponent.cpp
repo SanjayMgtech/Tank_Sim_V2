@@ -2213,6 +2213,14 @@ FVector2D UTSTankAIComponent::TickReposition(AActor* Target, double Now)
 	return Command;
 }
 
+float UTSTankAIComponent::ComputeGunLayPitch(const FVector& GunPivot, const FVector& AimPoint, float MuzzleSpeed, float Gravity)
+{
+	const FVector ToAim = AimPoint - GunPivot;
+	const float SightPitch = ToAim.Rotation().Pitch;
+	const float SinTwice = Gravity * ToAim.Size() * FMath::Cos(FMath::DegreesToRadians(SightPitch)) / FMath::Square(FMath::Max(MuzzleSpeed, 1.f));
+	return SightPitch + 0.5f * FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(SinTwice, 0.f, 1.f)));
+}
+
 FVector2D UTSTankAIComponent::TickEngage(AActor* Target, double Now)
 {
 	AActor* Owner = GetOwner();
@@ -2343,7 +2351,10 @@ FVector2D UTSTankAIComponent::TickEngage(AActor* Target, double Now)
 	if (MyTank)
 	{
 		const FVector GunWorld = Owner->GetActorRotation().RotateVector(MyTank->GetMainGunAimRotation().Vector());
-		PitchError_Deg = FMath::Abs(GunWorld.Rotation().Pitch - AimDir.Rotation().Pitch);
+		// From the gun's pivot, not MyLocation: the origin is ~1.7 m lower, which read as a permanent 2 deg
+		// error at 45 m and no AI tank ever fired inside about 100 m.
+		const float WantedPitch = ComputeGunLayPitch(MyTank->GetMainGunPivotLocation(), AimPoint, ShellMuzzleSpeed, 980.f * ShellGravityScale);
+		PitchError_Deg = FMath::Abs(GunWorld.Rotation().Pitch - WantedPitch);
 	}
 	const bool bLaid = AimError_Deg <= FireToleranceDegrees && PitchError_Deg <= FirePitchToleranceDegrees;
 	// On bearing but the gun will not come to the elevation, for a while: no shot from here.
@@ -2459,6 +2470,14 @@ void UTSTankAIComponent::Drive(FVector2D Command, double Now)
 	else
 	{
 		StuckSinceTime = -1.0;
+	}
+
+	// The AI steers "+ = nose to the right" in both directions. With tracked steering a reversing tank
+	// swings its nose the other way, as the real one does.
+	const ATSTankControllerBase* Tank = Cast<ATSTankControllerBase>(GetOwner());
+	if (Tank && Tank->bTrackedSteering && Command.X < -0.05f)
+	{
+		Command.Y = -Command.Y;
 	}
 
 	// Re-send a non-zero command every tick (it refreshes the control component's dead-man timer);

@@ -136,8 +136,8 @@ only works where the widget is hit-testable, which is why the other two routes e
 across a headset view. The test is **HMD availability, not `IsVRModeActive()`** - `ApplyVRMode` is
 deferred a tick, so stereo is still off at that moment even for a player about to be in VR.
 
-The Commander's instruments belong on a world-space panel in the turret for VR. That does not exist,
-so in a headset the Commander has no screen rather than a broken one.
+The Commander's instruments are on a world-space panel in the turret instead: the `CommanderScreen` widget component on
+the VK1602 and, since 2026-12-22, the T-90 ([interior/t90.md](interior/t90.md)). The other four tanks have none.
 
 ### WARNING: `Slot` is a `UWidget` member - the Role/Mesh/PI trap again
 `if (UHorizontalBoxSlot* Slot = Box->AddChildToHorizontalBox(W))` is a hard error

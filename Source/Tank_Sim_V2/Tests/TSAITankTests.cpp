@@ -103,6 +103,13 @@ bool FTSAILeadAvoidTest::RunTest(const FString& Parameters)
 	const FVector Still = UTSTankAIComponent::ComputeLeadPoint(FVector::ZeroVector, FVector(50000, 0, 0), FVector::ZeroVector, 120000.f);
 	TestEqual(TEXT("stationary target: no lead"), Still, FVector(50000, 0, 0));
 
+	// Gun 173 cm above the origin, target point 150 cm up at 45 m on level ground: the gun looks slightly DOWN.
+	// Measured from the origin the same shot reads +1.9 deg, which is why AI tanks never fired close in.
+	const float Close = UTSTankAIComponent::ComputeGunLayPitch(FVector(0, 0, 173), FVector(4500, 0, 150), 20000.f, 490.f);
+	TestTrue(TEXT("45 m: sight line -0.29 deg plus 0.16 for drop"), FMath::IsNearlyEqual(Close, -0.135f, 0.02f));
+	const float Far = UTSTankAIComponent::ComputeGunLayPitch(FVector(0, 0, 173), FVector(15000, 0, 173), 20000.f, 490.f);
+	TestTrue(TEXT("150 m: 0.53 deg up for drop"), FMath::IsNearlyEqual(Far, 0.526f, 0.02f));
+
 	const FVector2D Clear = UTSTankAIComponent::ComputeAvoidance(1.f, 1.f, 1.f);
 	TestTrue(TEXT("all clear: full throttle, no steer"), FMath::IsNearlyEqual(Clear.X, 1.f) && FMath::IsNearlyZero(Clear.Y));
 

@@ -430,6 +430,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tank AI|Engagement", meta = (ClampMin = "0"))
 	float FirePitchToleranceDegrees = 1.f;
 
+	// Muzzle speed (cm/s) and gravity scale of the main gun's shell. The turret Blueprint raises the gun for
+	// shell drop with these, so the elevation check needs the same. Must match BP_MainTurret_Projectile.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tank AI|Engagement", meta = (ClampMin = "1000"))
+	float ShellMuzzleSpeed = 20000.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tank AI|Engagement", meta = (ClampMin = "0"))
+	float ShellGravityScale = 0.5f;
+
 	// A round striking the ground more than this (cm) short of the target is read as a short round or a
 	// masked shot, not as a near miss at the target.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tank AI|Firing positions", meta = (ClampMin = "0"))
@@ -509,6 +516,10 @@ public:
 	// Where to aim so a shell at ShellSpeed meets a target moving at TargetVelocity. Iterates the
 	// time of flight twice, which is plenty for tank ranges and speeds.
 	static FVector ComputeLeadPoint(const FVector& Shooter, const FVector& TargetPoint, const FVector& TargetVelocity, float ShellSpeed);
+
+	// World pitch (degrees) the turret Blueprint lays the gun at to hit AimPoint: line of sight from the gun's
+	// own pivot plus the elevation for shell drop (see UpdateGunRotation / BallisticsCalculation).
+	static float ComputeGunLayPitch(const FVector& GunPivot, const FVector& AimPoint, float MuzzleSpeed, float Gravity);
 
 	// Steering bias from three look-ahead distances (left, centre, right), each 0..1 of the
 	// look-ahead length (1 = clear). Returns (throttle scale, steering add).

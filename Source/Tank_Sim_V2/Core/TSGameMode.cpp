@@ -17,6 +17,7 @@
 #include "Player/TSDesktopPawn.h"
 #include "Player/TSTankPlayerState.h"
 #include "Player/TSVRPawn.h"
+#include "Tank/TSAITankSpawner.h"
 #include "Tank/TSTankCrewComponent.h"
 #include "UI/TSUISubsystem.h"
 
@@ -79,6 +80,27 @@ void ATSGameMode::InitGame(const FString& MapName, const FString& Options, FStri
 	Super::InitGame(MapName, Options, ErrorMessage);
 
 	PendingLobbyCode = UGameplayStatics::ParseOption(Options, TEXT("LobbyCode"));
+
+	TArray<FString> TankNames;
+	UGameplayStatics::ParseOption(Options, TEXT("TSTank")).ParseIntoArray(TankNames, TEXT(","));
+	SessionTankClasses.Reset();
+	for (const FString& TankName : TankNames)
+	{
+		const TSubclassOf<APawn> TankClass = ATSAITankSpawner::ResolveAITankClass(TankName);
+		if (!TankClass)
+		{
+			UE_LOG(LogTankSim, Warning, TEXT("ATSGameMode: ?TSTank= has no tank '%s' - using the GameMode's own tank there."), *TankName);
+		}
+		SessionTankClasses.Add(TankClass);
+	}
+}
+
+TSubclassOf<APawn> ATSGameMode::GetSessionTankClass(ETSTeamId TeamId) const
+{
+	const int32 TeamIndex = AllTeams.IndexOfByKey(TeamId);
+	return TeamIndex == INDEX_NONE || SessionTankClasses.IsEmpty()
+		? nullptr
+		: SessionTankClasses[FMath::Min(TeamIndex, SessionTankClasses.Num() - 1)];
 }
 
 void ATSGameMode::InitGameState()
@@ -146,6 +168,10 @@ int32 ATSGameMode::SpawnTeamTanks()
 
 TSubclassOf<APawn> ATSGameMode::GetTankClassForTeam(ETSTeamId TeamId) const
 {
+	if (const TSubclassOf<APawn> SessionClass = GetSessionTankClass(TeamId))
+	{
+		return SessionClass;
+	}
 	if (const TSubclassOf<APawn>* Override = TeamTankClassOverrides.Find(TeamId))
 	{
 		if (*Override)

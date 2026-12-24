@@ -23,6 +23,41 @@ class USplineComponent;
 class UChaosWheeledVehicleMovementComponent;
 class ULightComponent;
 
+// What an interior dial shows.
+UENUM(BlueprintType)
+enum class ETSInteriorGaugeSource : uint8
+{
+	None,
+	SpeedKmh,
+	EngineRPM,
+	Gear        // forward gear number; neutral and reverse read 0
+};
+
+// One dial of a tank's interior. Angles are clock degrees as the reader sees them: 0 = straight up,
+// positive = clockwise.
+USTRUCT(BlueprintType)
+struct FTSInteriorGauge
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Gauge")
+	ETSInteriorGaugeSource Source = ETSInteriorGaugeSource::None;
+
+	// The value at the last mark on the printed scale. Higher values stop there.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Gauge", meta = (ClampMin = "0.01"))
+	float FullScaleValue = 1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Gauge")
+	float ZeroMarkAngle = -120.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Gauge")
+	float FullMarkAngle = 120.f;
+
+	// Where the needle points in the mesh's own rest pose.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Gauge")
+	float RestAngle = 0.f;
+};
+
 UCLASS(Blueprintable, BlueprintType)
 class TANK_SIM_V2_API ATSTankControllerBase : public AWheeledVehiclePawn, public ITSTankInterface
 {
@@ -707,6 +742,34 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Crew Station")
 	FName TurretSocketName = TEXT("turret");
 
+	// Bone the main gun elevates about. The same name on every tank mesh so far.
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Turret")
+	FName MainGunBoneName = TEXT("main_gun");
+
+	// --- Tracked steering -------------------------------------------------------------------------
+	// Off: the shared Blueprint TurningControl twists the hull, spinning on the spot if asked.
+	// On: a gearbox per track, as on the T-72. Steering puts the inner track one gear lower, so each gear
+	// has its own turning radius; 1st and reverse stop the inner track and the tank pivots round it.
+	// In reverse the nose swings the other way, as it does on the real tank.
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Tracked Steering")
+	bool bTrackedSteering = false;
+
+	// Distance between the track centre lines (cm).
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Tracked Steering", meta = (EditCondition = "bTrackedSteering", ClampMin = "50"))
+	float TrackGaugeCm = 279.f;
+
+	// Hardest turn before the tracks would slide (g). Limits how fast it can turn at speed.
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Tracked Steering", meta = (EditCondition = "bTrackedSteering", ClampMin = "0.05"))
+	float MaxTurnLateralG = 0.45f;
+
+	// Turning radius of the hull centre (cm) with the inner track one gear lower than the outer one.
+	// InnerRatio <= 0: the inner track is stopped. Partial Steer (0..1) widens the turn.
+	static float ComputeTrackedTurnRadius(float GaugeCm, float OuterRatio, float InnerRatio, float Steer);
+
+	// Server only. Replaces this frame's throttle, yaw and gear choice while steering. Called after the
+	// Blueprint has had the drive input, and every Tick before the movement component reads it.
+	void UpdateTrackedSteering(float DeltaTime);
+
 	// Which seat components ride the turret. The Driver is deliberately absent - the driver's station
 	// is in the hull and must NOT rotate with the gun.
 	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Crew Station")
@@ -815,6 +878,29 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Tank Simulation|Interior")
 	float GetInteriorRightLeverAlpha() const { return DisplayRightLever; }
+
+	// --- Interior dials -----------------------------------------------------------------------------
+	// Per tank Blueprint: which dials are live and how their printed scale maps to an angle. Empty = none.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tank Simulation|Interior")
+	TArray<FTSInteriorGauge> InteriorGauges;
+
+	// How fast a needle chases its value. 0 disables smoothing.
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Interior", meta = (ClampMin = "0.0"))
+	float InteriorGaugeInterpSpeed = 6.f;
+
+	// Needle turn from its rest pose, about the needle bone's Y (the dial normal), for an ADDITIVE
+	// bone-space Transform (Modify) Bone. A rotator, not an alpha: a dial sweeps more than 180 degrees
+	// and blending by alpha would take the short way round. Zero for an index that is not a live dial.
+	UFUNCTION(BlueprintPure, Category = "Tank Simulation|Interior")
+	FRotator GetInteriorGaugeRotation(int32 GaugeIndex) const;
+
+	// The value a source has now, in its own unit. Same on every machine: RPM and gear are replicated,
+	// because only the server simulates the engine.
+	UFUNCTION(BlueprintPure, Category = "Tank Simulation|Interior")
+	float GetInteriorGaugeValue(ETSInteriorGaugeSource Source) const;
+
+	// Clock angle the needle should point at for Value. Pure, tested.
+	static float ComputeGaugeAngle(const FTSInteriorGauge& Gauge, float Value);
 
 	// Convenience rotators, so a Transform (Modify) Bone node can be fed directly instead of wiring a
 	// multiply per bone. The ANGLE is Blueprint data (below) because the travel differs per tank;
@@ -1002,6 +1088,12 @@ public:
 	// pivoted anyway and is still far better than the seat.
 	UFUNCTION(BlueprintPure, Category = "Tank Simulation|Turret")
 	FVector GetTurretPivotLocation() const;
+
+	// World location of the main gun's bone - what UpdateGunRotation measures ELEVATION from
+	// (SocketToTargetGun). Anything comparing the gun's pitch with a target must measure from here too:
+	// it is ~1.7 m above the actor origin, which is over 2 degrees at 45 m.
+	UFUNCTION(BlueprintPure, Category = "Tank Simulation|Turret")
+	FVector GetMainGunPivotLocation() const;
 
 	// =====================================================================
 	// Crew station views - the periscope / sight render targets.
@@ -1326,6 +1418,22 @@ public:
 private:
 	double LastInteriorLogTime = 0.0;
 	float DisplayThrottle = 0.f;
+
+	// Server: samples the engine. Every machine: moves the needles.
+	void UpdateInteriorGauges(float DeltaTime);
+
+	bool bTrackedTurnActive = false;
+	float TrackedYawIntegral = 0.f;
+
+	// Engine RPM / 10 in one byte, and the current gear. Written by the server only.
+	UPROPERTY(Replicated)
+	uint8 RepEngineRPMTens = 0;
+
+	UPROPERTY(Replicated)
+	int8 RepEngineGear = 0;
+
+	// Smoothed needle angles, parallel to InteriorGauges.
+	TArray<float> DisplayGaugeAngles;
 	float DisplayBrake = 0.f;
 	float DisplaySteering = 0.f;
 	float DisplayLeftLever = 0.f;

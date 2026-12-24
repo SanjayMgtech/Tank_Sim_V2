@@ -73,13 +73,13 @@ treat it as a guide, not a spec.
   edge and the turret ring from the gunner's seat looking back and up.
   - The turret stations ride the bone and scaled with it (checked in PIE).
   - `DriverScreen` was moved to the matching spot, and `LeverPullDistance` was set to 10.38.
-  - Still owed: `DriverSeat` -> (136.6, 0.7, 109.4) is a human edit (inherited override).
+  - `DriverSeat` is set for real size: (191.1, 1.3, 149.8).
 - The check is against the outer skin only. Nothing tests that the interior is not too SMALL for its space
   (gaps), and only a look from outside proves nothing shows through.
 
 ## What it needs, in order
-1. ✅ **Scale and fit** in Unreal (done 2026-12-21, above). Left: `DriverSeat` (human), a headset look, and a look
-   from outside for show-through.
+1. ✅ **Scale and fit** in Unreal (done 2026-12-21, above). Left: a headset look from the
+   gunner and commander seats.
 2. ✅ **Gunner control handles** (2026-12-21): new `Gunner_Yoke` (housing + 2 grips, one bone) under the sight -
    [t90.md](t90.md) skeleton section.
 3. ✅ **Moving parts for gauges and switches** (2026-12-21): 20 bones for needles, toggles, knobs, commander grips.

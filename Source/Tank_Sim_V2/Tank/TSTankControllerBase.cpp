@@ -2,6 +2,7 @@
 #include "Tank/TSTankControlComponent.h"
 
 #include "ChaosVehicleMovementComponent.h"
+#include "ChaosWheeledVehicleMovementComponent.h"
 
 #include "Components/LightComponent.h"
 #include "Components/SceneCaptureComponent2D.h"
@@ -74,6 +75,10 @@ void ATSTankControllerBase::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
 	// the network.
 	DOREPLIFETIME(ATSTankControllerBase, TurretsRot);
 	DOREPLIFETIME(ATSTankControllerBase, GunsRot);
+
+	// Interior dials: the engine is simulated on the server only.
+	DOREPLIFETIME(ATSTankControllerBase, RepEngineRPMTens);
+	DOREPLIFETIME(ATSTankControllerBase, RepEngineGear);
 
 	// Host-set team alert level. RepNotify, because every machine drives its own lights from it.
 	DOREPLIFETIME(ATSTankControllerBase, TeamAlertState);
@@ -357,6 +362,11 @@ void ATSTankControllerBase::BeginPlay()
 	ReceivedAimPoint = GetActorLocation() + GetActorForwardVector() * DefaultAimDistance;
 
 	ApplyVehicleSimulationAuthorityPolicy();
+	if (bTrackedSteering && GetVehicleMovementComponent())
+	{
+		// UpdateTrackedSteering must have the last word on the inputs before Chaos reads them.
+		GetVehicleMovementComponent()->AddTickPrerequisiteActor(this);
+	}
 	AttachTurretCrewSeats();
 	SyncInteriorMeshTickToPawn();
 	InitialiseCrewViewCaptures();
@@ -384,9 +394,12 @@ void ATSTankControllerBase::Tick(float InDeltaSeconds)
 	// it would put a sight riding the turret one frame behind the barrel it is bolted to.
 	Super::Tick(InDeltaSeconds);
 
+	UpdateTrackedSteering(InDeltaSeconds);
+
 	// Levers before the capture, for the same reason the capture goes after Super: whatever a crew
 	// view renders should show this frame's state, not last frame's.
 	UpdateInteriorControlState(InDeltaSeconds);
+	UpdateInteriorGauges(InDeltaSeconds);
 
 	UpdateCrewViewCapture(InDeltaSeconds);
 
@@ -1257,6 +1270,65 @@ namespace
 	}
 }
 
+void ATSTankControllerBase::UpdateInteriorGauges(float DeltaTime)
+{
+	if (InteriorGauges.Num() == 0)
+	{
+		return;
+	}
+
+	if (HasAuthority())
+	{
+		UChaosWheeledVehicleMovementComponent* Move = Cast<UChaosWheeledVehicleMovementComponent>(GetVehicleMovementComponent());
+		const bool bEngineRuns = Move && !bWrecked;
+		RepEngineRPMTens = bEngineRuns
+			? static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(Move->GetEngineRotationSpeed() / 10.f), 0, 255)) : 0;
+		RepEngineGear = bEngineRuns ? static_cast<int8>(FMath::Clamp(Move->GetCurrentGear(), -127, 127)) : 0;
+	}
+
+	const bool bFirst = DisplayGaugeAngles.Num() != InteriorGauges.Num();
+	DisplayGaugeAngles.SetNumZeroed(InteriorGauges.Num());
+	for (int32 Index = 0; Index < InteriorGauges.Num(); ++Index)
+	{
+		const FTSInteriorGauge& Gauge = InteriorGauges[Index];
+		const float Target = ComputeGaugeAngle(Gauge, GetInteriorGaugeValue(Gauge.Source));
+		// Plain FInterpTo on purpose: the needle must travel along the scale, never the short way round.
+		DisplayGaugeAngles[Index] = (bFirst || InteriorGaugeInterpSpeed <= 0.f)
+			? Target : FMath::FInterpTo(DisplayGaugeAngles[Index], Target, DeltaTime, InteriorGaugeInterpSpeed);
+	}
+}
+
+float ATSTankControllerBase::GetInteriorGaugeValue(ETSInteriorGaugeSource Source) const
+{
+	switch (Source)
+	{
+	case ETSInteriorGaugeSource::SpeedKmh:
+		return FMath::Abs(FVector::DotProduct(GetVelocity(), GetActorForwardVector())) * 0.036f;
+	case ETSInteriorGaugeSource::EngineRPM:
+		return RepEngineRPMTens * 10.f;
+	case ETSInteriorGaugeSource::Gear:
+		return FMath::Max<float>(RepEngineGear, 0.f);
+	default:
+		return 0.f;
+	}
+}
+
+float ATSTankControllerBase::ComputeGaugeAngle(const FTSInteriorGauge& Gauge, float Value)
+{
+	const float Alpha = FMath::Clamp(Value / FMath::Max(Gauge.FullScaleValue, 0.01f), 0.f, 1.f);
+	return FMath::Lerp(Gauge.ZeroMarkAngle, Gauge.FullMarkAngle, Alpha);
+}
+
+FRotator ATSTankControllerBase::GetInteriorGaugeRotation(int32 GaugeIndex) const
+{
+	if (!InteriorGauges.IsValidIndex(GaugeIndex) || !DisplayGaugeAngles.IsValidIndex(GaugeIndex)
+		|| InteriorGauges[GaugeIndex].Source == ETSInteriorGaugeSource::None)
+	{
+		return FRotator::ZeroRotator;
+	}
+	return FRotator(DisplayGaugeAngles[GaugeIndex] - InteriorGauges[GaugeIndex].RestAngle, 0.f, 0.f);
+}
+
 FRotator ATSTankControllerBase::GetInteriorGasPedalRotation() const
 {
 	return SlerpPose(GasPedalRestRotation, GasPedalPressedRotation, DisplayThrottle);
@@ -1407,6 +1479,97 @@ void ATSTankControllerBase::UpdateCompassHeadings()
 	}
 }
 
+float ATSTankControllerBase::ComputeTrackedTurnRadius(float GaugeCm, float OuterRatio, float InnerRatio, float Steer)
+{
+	// Track speed goes with 1/ratio. Radius to the outer track = gauge / (1 - inner speed / outer speed).
+	const float SpeedShare = InnerRatio > OuterRatio ? OuterRatio / InnerRatio : 0.f;
+	const float FullLock = GaugeCm / (1.f - SpeedShare) - GaugeCm * 0.5f;
+	return FullLock / FMath::Clamp(Steer, 0.05f, 1.f);
+}
+
+void ATSTankControllerBase::UpdateTrackedSteering(float DeltaTime)
+{
+	if (!bTrackedSteering || !HasAuthority() || IsWrecked())
+	{
+		return;
+	}
+	UChaosWheeledVehicleMovementComponent* Move = Cast<UChaosWheeledVehicleMovementComponent>(GetVehicleMovementComponent());
+	const UTSTankControlComponent* DriveControl = FindComponentByClass<UTSTankControlComponent>();
+	const USkeletalMeshComponent* MeshComp = GetMesh();
+	if (!Move || !DriveControl || !MeshComp || Move->Wheels.IsEmpty() || !Move->Wheels[0]
+		|| Move->TransmissionSetup.ForwardGearRatios.IsEmpty() || Move->TransmissionSetup.ReverseGearRatios.IsEmpty())
+	{
+		return;
+	}
+
+	const FVector2D Drive = DriveControl->GetCurrentDriveInput();
+	const float Steer = FMath::Abs(Drive.Y);
+	if (Steer < 0.05f)
+	{
+		if (bTrackedTurnActive)
+		{
+			bTrackedTurnActive = false;
+			TrackedYawIntegral = 0.f;
+			Move->SetYawInput(0.f);
+			Move->SetUseAutomaticGears(true);
+		}
+		return;
+	}
+	bTrackedTurnActive = true;
+
+	const FVehicleTransmissionConfig& Gearbox = Move->TransmissionSetup;
+	const float Speed = Move->GetForwardSpeed();
+	const float Radius = Move->Wheels[0]->WheelRadius;
+	const auto SpeedAtRpm = [&](float Rpm, float Ratio) { return Rpm / 60.f * UE_TWO_PI * Radius / (Ratio * Gearbox.FinalRatio); };
+
+	// Nobody changes up in the middle of a hard turn: hold the gear, and change down only when the engine would
+	// labour. A light correction leaves the gearbox alone, or a stick slightly off centre would pin it in 1st.
+	const bool bHoldGear = Steer >= 0.5f;
+	Move->SetUseAutomaticGears(!bHoldGear);
+	const int32 Gear = FMath::Min(Move->GetCurrentGear() != 0 ? Move->GetCurrentGear() : Move->GetTargetGear(), Gearbox.ForwardGearRatios.Num());
+	if (bHoldGear && Gear > 1 && Move->GetCurrentGear() == Move->GetTargetGear()
+		&& Speed < SpeedAtRpm(Gearbox.ChangeDownRPM, Gearbox.ForwardGearRatios[Gear - 1]))
+	{
+		Move->SetTargetGear(Gear - 1, false);
+	}
+
+	const bool bReverse = Gear < 0;
+	const float OuterRatio = bReverse ? Gearbox.ReverseGearRatios[0] : Gearbox.ForwardGearRatios[FMath::Max(Gear, 1) - 1];
+	const float InnerRatio = Gear > 1 ? Gearbox.ForwardGearRatios[Gear - 2] : 0.f;
+	const float TurnRadius = ComputeTrackedTurnRadius(TrackGaugeCm, OuterRatio, InnerRatio, Steer);
+
+	// The outer track keeps the engine's speed, so the middle of the hull is slower than that.
+	const float CentreShare = TurnRadius / (TurnRadius + TrackGaugeCm * 0.5f);
+	const float TopSpeed = SpeedAtRpm(Move->EngineSetup.MaxRPM, OuterRatio) * CentreShare;
+	if (Drive.X > 0.05f)
+	{
+		// TurningControl zeroes the throttle, so it has to be put back in both cases.
+		Move->SetThrottleInput(bHoldGear ? Drive.X * FMath::Clamp((TopSpeed - Speed) / 30.f, 0.f, 1.f) : Drive.X);
+	}
+	else if (Drive.X < -0.05f)
+	{
+		// SetBrakeInput is also the reverse pedal (bReverseAsBrake).
+		if (Speed < 0.f)
+		{
+			Move->SetBrakeInput(-Drive.X * FMath::Clamp((TopSpeed + Speed) / 30.f, 0.05f, 1.f));
+		}
+	}
+	else if (Gear <= 1)
+	{
+		// Steering alone: the engine idles in 1st and walks the outer track round the stopped one.
+		const float IdleSpeed = SpeedAtRpm(Move->EngineSetup.EngineIdleRPM, Gearbox.ForwardGearRatios[0]) * CentreShare;
+		Move->SetThrottleInput(FMath::Clamp((IdleSpeed - Speed) / 30.f, 0.001f, 1.f));
+	}
+
+	// Yaw rate that puts the hull on that radius, no faster than the ground can hold it.
+	const float GripLimit = MaxTurnLateralG * 980.f / FMath::Max(FMath::Abs(Speed), 1.f);
+	const float WantedYaw = FMath::Clamp(Speed / TurnRadius, -GripLimit, GripLimit) * FMath::Sign(Drive.Y);
+	const float YawRate = FVector::DotProduct(MeshComp->GetPhysicsAngularVelocityInRadians(), GetActorUpVector());
+	const float Error = WantedYaw - YawRate;
+	TrackedYawIntegral = FMath::Clamp(TrackedYawIntegral + Error * DeltaTime * 4.f, -1.f, 1.f);
+	Move->SetYawInput(Error * 1.5f + TrackedYawIntegral);
+}
+
 FVector ATSTankControllerBase::GetTurretPivotLocation() const
 {
 	const USkeletalMeshComponent* MeshComp = GetMesh();
@@ -1416,6 +1579,18 @@ FVector ATSTankControllerBase::GetTurretPivotLocation() const
 	}
 
 	return GetActorLocation();
+}
+
+FVector ATSTankControllerBase::GetMainGunPivotLocation() const
+{
+	const USkeletalMeshComponent* MeshComp = GetMesh();
+	if (MeshComp && !MainGunBoneName.IsNone() && MeshComp->DoesSocketExist(MainGunBoneName))
+	{
+		return MeshComp->GetSocketLocation(MainGunBoneName);
+	}
+
+	// The turret ring is lower than the gun but far closer to it than the actor origin.
+	return GetTurretPivotLocation();
 }
 
 void ATSTankControllerBase::ReleaseWeaponTrigger()

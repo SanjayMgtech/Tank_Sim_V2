@@ -284,6 +284,14 @@ protected:
 	int32 MaxLobbyPlayers = 12;
 
 	FString PendingLobbyCode;
+
+	// ?TSTank=<name>[,<name>...] on the host's map URL picks the tanks for this session only: one name
+	// per team from Team A on, the last one repeating. Names as ATSAITankSpawner::ResolveAITankClass.
+	// Beats every Blueprint setting. Null when the option is absent.
+	TSubclassOf<APawn> GetSessionTankClass(ETSTeamId TeamId) const;
+
+	UPROPERTY(Transient)
+	TArray<TSubclassOf<APawn>> SessionTankClasses;
 	FString GenerateLobbyCode() const;
 
 	// Optional actor tags ("TSTeamSpawn_TeamA" etc.) to place in the level for deterministic tank

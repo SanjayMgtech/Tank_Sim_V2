@@ -35,7 +35,7 @@ struct FTSHostAITroopRequest
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI Troop")
 	int32 Count = 3;
 
-	// Short tank name for ResolveAITankClass: t90, leopard2a7, m1a2, merkava, proxy, vk1602.
+	// Short tank name for ResolveAITankClass: t90, t72, leopard2a7, m1a2, merkava, proxy, vk1602.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI Troop")
 	FString Tank = TEXT("t90");
 
@@ -112,7 +112,7 @@ public:
 	const TArray<APawn*>& GetSpawnedTanks() const { return SpawnedTanks; }
 
 	// Server only. Spawns Count AI tanks at Origin in Formation and wires leader/followers. The leader
-	// Tank class for a short name: t90 (default when empty), leopard2a7, m1a2, merkava, proxy, vk1602.
+	// Tank class for a short name: t90 (default when empty), t72, leopard2a7, m1a2, merkava, proxy, vk1602.
 	// Loaded at runtime by soft path (RULE 2 - never in a constructor). Null for an unknown name.
 	static TSubclassOf<APawn> ResolveAITankClass(const FString& ShortName);
 

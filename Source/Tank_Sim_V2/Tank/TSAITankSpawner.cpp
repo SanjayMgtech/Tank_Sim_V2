@@ -72,6 +72,7 @@ TSubclassOf<APawn> ATSAITankSpawner::ResolveAITankClass(const FString& ShortName
 	const FString Key = ShortName.TrimStartAndEnd().ToLower().Replace(TEXT("-"), TEXT(""));
 	FString Path;
 	if (Key.IsEmpty() || Key == TEXT("t90"))       { Path = TEXT("Tank_T90/Controller/BP_T90_Controller_Chaos.BP_T90_Controller_Chaos_C"); }
+	else if (Key == TEXT("t72"))                   { Path = TEXT("Tank_T72/Controller/BP_T72_Controller_Chaos.BP_T72_Controller_Chaos_C"); }
 	else if (Key == TEXT("leopard2a7") || Key == TEXT("leopard")) { Path = TEXT("Tank_Leopard2A7/Controller/BP_Leopard2A7_Controller_Chaos.BP_Leopard2A7_Controller_Chaos_C"); }
 	else if (Key == TEXT("m1a2") || Key == TEXT("abrams")) { Path = TEXT("Tank_M1A2/Controller/BP_M1A2_Controller_Chaos.BP_M1A2_Controller_Chaos_C"); }
 	else if (Key == TEXT("merkava"))               { Path = TEXT("Tank_Merkava/Controller/BP_Merkava_Controller_Chaos.BP_Merkava_Controller_Chaos_C"); }

@@ -35,7 +35,7 @@ Today all of this is one merged mesh with 6 bones, so none of it can move.
    gunner's two handles with bones. Re-import onto the existing skeleton ([t90-accuracy.md](t90-accuracy.md)).
 2. **Gauges** read a value the tank already has (`ForwardSpeedMPH`, engine RPM and gear from the Chaos movement
    component, gun pitch, ammo count) through `GetInterior*` accessors, the same way the levers do. The AnimBP turns
-   each needle; the needle sweep (min/max angle) is a Rotation pin default in the AnimBP, like the levers. Values
+   each needle; the sweep is data on the tank BP (`InteriorGauges`), NOT an alpha like the levers: a dial sweeps 240°, and an alpha blend takes the short way round. Values
    with no simulation behind them (fuel, coolant) stay at a fixed resting value until there is one.
 3. **Lamps**: small emissive stand-ins (or one light each) placed as named components over the lenses; C++ switches
    them on from tank state (engine on, Levers mode, damage, low ammo, turret not traversing...).
@@ -59,11 +59,11 @@ pedals.
 ### Phase A - Unreal only, no Blender (can start now)
 | # | Use case | How | Test |
 |---|---|---|---|
-| A0 | Driver head in the right place | **Human**: `DriverSeat` -> (136.6, 0.7, 109.4) on the T-90 (inherited override) | read back with `get_inherited_component_override`; levers ~20 cm ahead of the eye |
-| A1 | Driver panel | `DriverPanel` widget component (`WBP_DriverPanel`, as on the VK) on `SM_Driver_Arm_Panel` | PIE: panel shows speed; VR poke (human) |
-| A2 | Commander screen in VR | `CommanderScreen` widget component on `SM_Commander_Lower_Display`; today VR gets NO commander screen ([commander-screen.md](../commander-screen.md)) | PIE desktop + VR log `[CmdScreen]`; headset look |
+| A0 | ✅ Driver head in the right place | `DriverSeat` (191.1, 1.3, 149.8), set by the human 2026-12-21 | verified on a fresh spawn |
+| A1 | ❌ Driver panel - DROPPED 2026-12-22 (user) | speed is on the real dials (C1); its vision-mode buttons become dash switches in A4 | - |
+| A2 | ✅ Commander screen (2026-12-22) | `CommanderScreen` widget component in front of `SM_Commander_Lower_Display` ([t90.md](t90.md)) | seen from the seat on desktop; owed: headset look, clicking / poking its buttons |
 | A3 | Pilot lamps | 12 small emissive mesh components named `Lamp_<State>` over the lenses; C++ lights them from tank state (engine running, Levers mode, damaged, low ammo, reverse) | PIE: lamp on/off follows state; unit test of the state -> lamp map |
-| A4 | Switches by poke / click | One `UTSInteriorSwitchComponent` (widget-less box) per switch, named `Switch_<Action>`, placed on the toggle bank and gunner wall. Poke (VR) or click (desktop) calls the SAME server function as the key - no second path. First set: commander vision mode, station toggle, request intel; gunner select cannon / MG, reload | automation test: pressing a switch == pressing the key (same RPC, same permission check); PIE log |
+| A4 | Switches by poke / click | One `UTSInteriorSwitchComponent` (widget-less box) per switch, named `Switch_<Action>`, placed on the toggle bank and gunner wall. Poke (VR) or click (desktop) calls the SAME server function as the key - no second path. First set: DRIVER vision mode (the T-90 has no driver panel), commander vision mode, station toggle, request intel; gunner select cannon / MG, reload | automation test: pressing a switch == pressing the key (same RPC, same permission check); PIE log |
 | A5 | Handset -> intercom | Grab `SM_Gunner_Handset` area (VR) = push-to-talk on the crew channel ([voice.md](../voice.md)) | voice routing test + headset |
 
 ### Phase B - ✅ DONE 2026-12-21 (20 bones + gunner yoke, re-imported; details in [t90.md](t90.md))
@@ -75,7 +75,7 @@ Verified after import: old 6 bones unchanged (0.0000 diff), new bones within 0.0
 ### Phase C - needs Phase B
 | # | Use case | How | Test |
 |---|---|---|---|
-| C1 | Live driver gauges | `GetInteriorSpeedAlpha/RpmAlpha/GearAlpha` accessors; AnimBP rotates each needle (sweep = Rotation pin default) | PIE: needle angle vs speed |
+| C1 | ✅ Live driver gauges (2026-12-22): speed, RPM, gear | `InteriorGauges` on the tank BP + `GetInteriorGaugeRotation(index)`; one AnimBP node per needle ([t90.md](t90.md)) | `TankSim.Interior.GaugeAngle`; host + client read the same; owed: headset look |
 | C2 | Toggles flip | toggle bone shows the replicated state set by A4's switches | PIE: two clients see the same toggle |
 | C3 | Gunner aims + fires with the handles (VR) | grab like the levers; twist = traverse rate, tilt = elevation rate into the existing gunner aim; right trigger main gun, left MG; desktop keeps the mouse | maths unit test; headset |
 | C4 | Commander grips + target designation | grips turn the commander view; grip button = new server action: turret slews to the commander's aim, gunner aim follows | new permission/replication test; two-process run |

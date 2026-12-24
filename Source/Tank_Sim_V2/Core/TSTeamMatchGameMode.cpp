@@ -23,6 +23,10 @@ void ATSTeamMatchGameMode::PostLogin(APlayerController* NewPlayer)
 
 TSubclassOf<APawn> ATSTeamMatchGameMode::GetTankClassForTeam(ETSTeamId TeamId) const
 {
+	if (const TSubclassOf<APawn> SessionClass = GetSessionTankClass(TeamId))
+	{
+		return SessionClass;
+	}
 	if (const TSubclassOf<APawn>* ClassPtr = TeamTankClasses.Find(TeamId))
 	{
 		if (*ClassPtr)

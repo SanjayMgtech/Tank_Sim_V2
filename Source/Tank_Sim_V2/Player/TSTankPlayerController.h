@@ -464,11 +464,16 @@ public:
 	UFUNCTION(Exec)
 	void TSTankStatus();
 
+	// Lists every team's tank as THIS machine sees it, stamped with the shared server clock so logs from
+	// two machines can be compared. ?TSAutoTeamTanks=<seconds> repeats it, on the host or a client.
+	UFUNCTION(Exec)
+	void TSTeamTanks();
+
 	// --- AI tanks (host / listen server only; bodies compile out of Shipping) ---------------------
 	// TSSpawnAI [count] [formation] [distance m] [side] [difficulty]. Spawns a troop ahead of the
 	// view, on the ground, facing back towards you. Formation: column|line|wedge|echelonleft|
 	// echelonright. Side: opfor (default - fights every player team) or A|B|C|D to fight alongside
-	// that team. Difficulty: basic|adaptive (default)|elite. Tank: t90 (default)|leopard2a7|m1a2|
+	// that team. Difficulty: basic|adaptive (default)|elite. Tank: t90 (default)|t72|leopard2a7|m1a2|
 	// merkava|proxy|vk1602.
 	UFUNCTION(Exec)
 	void TSSpawnAI(int32 Count, const FString& Formation, float DistanceMetres, const FString& Side, const FString& Difficulty, const FString& Tank);
@@ -946,6 +951,7 @@ private:
 	// TSAIStatus on a repeating timer, on the host OR a client. For unattended listen-server AI runs.
 	FTimerHandle AutoAITimerHandle;
 	FTimerHandle AutoAIStatusTimerHandle;
+	FTimerHandle AutoTeamTanksTimerHandle;
 	void RunAutoAI();
 
 	// Replicated to this player only. Both are server-assigned; a client never writes them.

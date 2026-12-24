@@ -63,7 +63,7 @@ reach them from a client RPC. Replication, turret maths and damage are therefore
   - Wrecks are removed after `WreckLifetimeSeconds` (180 s, 0 keeps them). Shells already destroy themselves:
     0 left in the world 25 s after a fight.
 - **AI tanks are T-90s by default** (`ATSAITankSpawner::ResolveAITankClass`, soft path loaded at runtime).
-  `TSSpawnAI ... <tank>` picks t90|leopard2a7|m1a2|merkava|proxy|vk1602; a placed spawner with no
+  `TSSpawnAI ... <tank>` picks t90|t72|leopard2a7|m1a2|merkava|proxy|vk1602; a placed spawner with no
   `TankClass` also gets the T-90.
 - **Fall-of-shot correction (`TrackShell`).** The aim point ignores shell drop, and the turret Blueprint does
   not fully correct for it on every tank: T-90 rounds struck ~3.5 m short at 155 m while aim error read 0.00,
@@ -246,3 +246,13 @@ view is never used in VR). Pure C++, same palette as the host voice panel; every
   tank, clear all (stand-in pawns; ⚠ a bare `APawn` has NO root, so give a stand-in one).
 - ⚠ `Cursor` is a `UWidget` member: a local named `Cursor` in a widget is C4458 (like `Slot`).
 - **Owed a human run:** look and feel of the rings, labels, banner and panel; clicks and keys in a window.
+
+### Fixed: AI never fired closer than about 100 m (2026-12-23)
+`TickEngage` compared the gun's pitch with a line from the actor origin, but the turret Blueprint lays the gun from the `main_gun`
+bone, about 1.7 m higher, and adds elevation for shell drop. At 45 m that read as ~2 deg of error for ever ("laid=0").
+- The check now uses `ComputeGunLayPitch` from `ATSTankControllerBase::GetMainGunPivotLocation()`. `ShellMuzzleSpeed` and
+  `ShellGravityScale` must match `BP_MainTurret_Projectile` (200 m/s, 0.5). The aim point itself is unchanged.
+- **Tested in PIE at 45 m:** T-72 and T-90 AI each fired and hit with round 1 (gun off by 0.04 and 0.15 deg).
+- **Tested at 150 m** (host + client, `-nullrhi`, basic T-72 v parked crewed T-90): opened fire at once, hit with round 8. Four of the
+  misses struck the ground 42-61 m short on the sight line although `clearShot=1`; cause not looked into (no-graphics runs may
+  also pose the gun differently). `TankSim.*`: 21/21 passed.

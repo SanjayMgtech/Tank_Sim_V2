@@ -785,6 +785,30 @@ void ATSTankPlayerController::TSTankStatus()
 #endif
 }
 
+void ATSTankPlayerController::TSTeamTanks()
+{
+#if !UE_BUILD_SHIPPING
+	const ATSGameState* GS = GetWorld() ? GetWorld()->GetGameState<ATSGameState>() : nullptr;
+	if (!GS)
+	{
+		return;
+	}
+	for (const ETSTeamId TeamId : { ETSTeamId::TeamA, ETSTeamId::TeamB, ETSTeamId::TeamC, ETSTeamId::TeamD })
+	{
+		const APawn* Tank = GS->FindTankForTeam(TeamId);
+		if (!Tank)
+		{
+			continue;
+		}
+		const UTSTankCrewComponent* Crew = Tank->FindComponentByClass<UTSTankCrewComponent>();
+		const ATSTankPlayerState* Driver = Crew ? Crew->GetOccupant(ETSCrewRole::Driver) : nullptr;
+		UE_LOG(LogTankSim, Log, TEXT("TSTeamTanks: t=%.2f %s %s driver=%s mine=%d loc=%s yaw=%.1f speed=%.0f"), GS->GetServerWorldTimeSeconds(),
+			*UTSTypeUtils::TeamIdToString(TeamId), *Tank->GetClass()->GetName(), Driver ? *Driver->GetPlayerName() : TEXT("-"),
+			Tank == GetAssignedTank() ? 1 : 0, *Tank->GetActorLocation().ToCompactString(), Tank->GetActorRotation().Yaw, Tank->GetVelocity().Size());
+	}
+#endif
+}
+
 UTSUISubsystem* ATSTankPlayerController::GetUISubsystem() const
 {
 	const UGameInstance* GameInstance = GetGameInstance();
@@ -1328,6 +1352,11 @@ void ATSTankPlayerController::BeginPlay()
 			if (StatusEvery > 0.f)
 			{
 				GetWorldTimerManager().SetTimer(AutoAIStatusTimerHandle, this, &ATSTankPlayerController::TSAIStatus, StatusEvery, true, StatusEvery);
+			}
+			const float TeamTanksEvery = FCString::Atof(GetWorld()->URL.GetOption(TEXT("TSAutoTeamTanks="), TEXT("0")));
+			if (TeamTanksEvery > 0.f)
+			{
+				GetWorldTimerManager().SetTimer(AutoTeamTanksTimerHandle, this, &ATSTankPlayerController::TSTeamTanks, TeamTanksEvery, true, TeamTanksEvery);
 			}
 		}
 #endif
@@ -2849,7 +2878,7 @@ void ATSTankPlayerController::TSSpawnAI(int32 Count, const FString& Formation, f
 	const TSubclassOf<APawn> TankClass = ATSAITankSpawner::ResolveAITankClass(Tank);
 	if (!TankClass)
 	{
-		UE_LOG(LogTankSim, Warning, TEXT("TSSpawnAI: unknown tank '%s' (t90|leopard2a7|m1a2|merkava|proxy|vk1602)."), *Tank);
+		UE_LOG(LogTankSim, Warning, TEXT("TSSpawnAI: unknown tank '%s' (t90|t72|leopard2a7|m1a2|merkava|proxy|vk1602)."), *Tank);
 		return;
 	}
 

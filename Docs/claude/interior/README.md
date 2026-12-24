@@ -7,7 +7,7 @@ The hard rules in the root [CLAUDE.md](../../../CLAUDE.md) apply. Replaces the o
 ## Which tank has what
 | Tank | Interior mesh / AnimBP | Driver controls | VR lever grab | Panels |
 |---|---|---|---|---|
-| **T-90** (default team + AI tank) | `SK_T90_Crew` / `ABP_T90_Crew_Interior`, real size, crew-only | animated from drive input (measured) | yes, confirmed in a headset 2026-12-21 | screens + captures; no Driver/Commander widget |
+| **T-90** (default team + AI tank) | `SK_T90_Crew` / `ABP_T90_Crew_Interior`, real size, crew-only | animated from drive input (measured) | yes, confirmed in a headset 2026-12-21 | `CommanderScreen`; live dials instead of a driver panel |
 | VK1602 | `Tank_Interior_Baked` / `ABP_VK1602Leopard_Interior` | animated (measured pose pairs) | yes | `DriverPanel`, `CommanderScreen` |
 | other four | none | - | - | - |
 

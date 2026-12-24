@@ -6,6 +6,7 @@
 #include "Tank/TSTankCrewComponent.h"
 #include "Tank/TSTankInterface.h"
 #include "Engine/World.h"
+#include "Tank/TSTankControllerBase.h"
 #include "Tank_Sim_V2.h"
 
 UTSTankControlComponent::UTSTankControlComponent()
@@ -125,6 +126,10 @@ void UTSTankControlComponent::OnRep_DriveInput()
 	if (GetOwner() && GetOwner()->Implements<UTSTankInterface>())
 	{
 		ITSTankInterface::Execute_BP_SetDriveInput(GetOwner(), CurrentDriveInput.X, CurrentDriveInput.Y);
+		if (ATSTankControllerBase* Tank = Cast<ATSTankControllerBase>(GetOwner()))
+		{
+			Tank->UpdateTrackedSteering(0.f);
+		}
 
 		// Whether the Blueprint's ThrottleControl actually reached the vehicle. Read the throttle
 		// Chaos consumes, NOT the tank's speed: the test map is sloped, so an unpowered tank rolls

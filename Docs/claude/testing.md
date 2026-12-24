@@ -28,6 +28,13 @@ both with `CloseMainWindow()`, never a kill.
 or PlayerState exists, so an exec routes nowhere and logs *nothing at all* — which reads as "the
 command is broken" rather than "it ran too early". That dead end is why the URL options exist.
 
+**Cool runs (laptop overheats):** use `UnrealEditor-Cmd.exe` with `-nullrhi -nohmd -nosound -unattended "-ExecCmds=t.MaxFPS 30"` (host + client loads in
+under a minute). `TankSim.*` runs the same way: `/Engine/Maps/Entry -nullrhi "-ExecCmds=Automation RunTests TankSim;Quit"` (~70 s).
+⚠ The host is the instructor and is never given a seat, so `TSAutoTeam`/`TSAutoRole` only work on a CLIENT.
+
+**Compare tanks between machines:** `?TSAutoTeamTanks=0.25` on every URL (or `TSTeamTanks`) logs each team's tank with the shared server
+clock. `driver=-` for another team is team privacy, not a fault. `?TSTank=t72` on the host picks the tank.
+
 **AI tanks in the same run** (server URL): `?TSAutoAI=<x>,<y>,<yaw>,<count>,<formation>,<side>,<difficulty>,<tank>`
 (several troops split by `;`), `?TSAutoAIDelay=<s>` (default 5), and `?TSAutoAIStatus=<s>` on either side
 for a periodic `TSAIStatus`. On a client that lists every tank's REPLICATED state - position, turret, drive,
@@ -59,6 +66,7 @@ an Input Action, an IMC, the crew pawn's input handling, or the interior control
 |---|---|
 | `TankSim.VR.InputBindings` | The old T0/T1 checks, now C++: every IMC/Action description non-empty, **< 128 chars**, unique; every XR key's component type matches its action's ValueType (`*_2D` only on Axis2D); the four manual-driving actions exist with the right type, `bConsumeInput` (false on grips), 3 profile bindings each in `IMC_Driver`, and are assigned on `BP_TSVRPawn` |
 | `TankSim.VR.ManualDriving.Mapping` | pedals + levers -> (throttle, steering): 7 cases incl. cancelling and clamping |
+| `TankSim.Steering.TrackedTurnRadius` | T-72 turning radius per gear, and with half steering |
 | `TankSim.VR.ManualDriving.LeverPull` | hand travel -> 0..1 pull: 9 cases incl. push-away, sideways, unnormalised and zero axis |
 | `TankSim.VR.ManualDriving.Pipeline` | the REAL VK1602 + GameMode: seat/mode gating, the GameMode's VR rule, pedals -> tank input, grab reach, grab -> pull -> RPC -> tank input, both levers + pedal together, the interior bone landing halfway between the measured poses, release, and leaving Manual sending the terminal STOP |
 

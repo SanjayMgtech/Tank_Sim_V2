@@ -28,7 +28,7 @@ namespace TSHostAIPanel
 {
 	struct FTankChoice { const TCHAR* ShortName; const TCHAR* Label; const TCHAR* ClassToken; };
 	const FTankChoice Tanks[] = {
-		{ TEXT("t90"), TEXT("T-90"), TEXT("T90") }, { TEXT("leopard2a7"), TEXT("Leopard 2A7"), TEXT("Leopard2A7") },
+		{ TEXT("t90"), TEXT("T-90"), TEXT("T90") }, { TEXT("t72"), TEXT("T-72M1"), TEXT("T72") }, { TEXT("leopard2a7"), TEXT("Leopard 2A7"), TEXT("Leopard2A7") },
 		{ TEXT("m1a2"), TEXT("M1A2"), TEXT("M1A2") }, { TEXT("merkava"), TEXT("Merkava"), TEXT("Merkava") },
 		{ TEXT("proxy"), TEXT("Proxy"), TEXT("Proxy") }, { TEXT("vk1602"), TEXT("VK 16.02"), TEXT("VK1602") } };
 	const ETSTeamId Sides[] = { ETSTeamId::None, ETSTeamId::TeamA, ETSTeamId::TeamB, ETSTeamId::TeamC, ETSTeamId::TeamD };

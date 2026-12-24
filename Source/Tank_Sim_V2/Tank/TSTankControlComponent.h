@@ -26,7 +26,8 @@ public:
 	bool TryApplyDriveInput(ATSTankPlayerState* Requester, float Throttle, float Steering);
 
 	// Server only, NO crew check: for a tank driven by UTSTankAIComponent, which has no PlayerState
-	// to validate. Never call this from anything a client can reach.
+	// to validate. Never call this from anything a client can reach. (UFUNCTION for test scripts only.)
+	UFUNCTION()
 	void ApplyDriveInputAuthority(float Throttle, float Steering);
 
 	// X is throttle, Y is steering. Replicated, so this reads the same on every machine - which is
