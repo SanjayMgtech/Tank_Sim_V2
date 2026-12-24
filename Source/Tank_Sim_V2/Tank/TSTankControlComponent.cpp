@@ -129,6 +129,7 @@ void UTSTankControlComponent::OnRep_DriveInput()
 		if (ATSTankControllerBase* Tank = Cast<ATSTankControllerBase>(GetOwner()))
 		{
 			Tank->UpdateTrackedSteering(0.f);
+			Tank->UpdateGradualBrake();
 		}
 
 		// Whether the Blueprint's ThrottleControl actually reached the vehicle. Read the throttle

@@ -67,8 +67,12 @@ an Input Action, an IMC, the crew pawn's input handling, or the interior control
 | `TankSim.VR.InputBindings` | The old T0/T1 checks, now C++: every IMC/Action description non-empty, **< 128 chars**, unique; every XR key's component type matches its action's ValueType (`*_2D` only on Axis2D); the four manual-driving actions exist with the right type, `bConsumeInput` (false on grips), 3 profile bindings each in `IMC_Driver`, and are assigned on `BP_TSVRPawn` |
 | `TankSim.VR.ManualDriving.Mapping` | pedals + levers -> (throttle, steering): 7 cases incl. cancelling and clamping |
 | `TankSim.Steering.TrackedTurnRadius` | T-72 turning radius per gear, and with half steering |
+| `TankSim.Wheel.Mapping` | G29: `IMC_Driver` mappings, actions set on both pawns, modifiers -> (throttle, steering) |
 | `TankSim.VR.ManualDriving.LeverPull` | hand travel -> 0..1 pull: 9 cases incl. push-away, sideways, unnormalised and zero axis |
 | `TankSim.VR.ManualDriving.Pipeline` | the REAL VK1602 + GameMode: seat/mode gating, the GameMode's VR rule, pedals -> tank input, grab reach, grab -> pull -> RPC -> tank input, both levers + pedal together, the interior bone landing halfway between the measured poses, release, and leaving Manual sending the terminal STOP |
+
+**Hold a real key from a script** (goes through Enhanced Input, unlike `TSAutoDrive`): start on `/Engine/Maps/Entry` with
+`-ExecCmds="Input.+key W,open 127.0.0.1?TSAutoTeam=B?TSAutoRole=Driver?TSAutoStart=1"`. Given directly on a joining client it is dropped: no player yet.
 
 ### Why this approach, and not an XR simulator
 Researched: the **Meta XR Simulator** is a genuine fake OpenXR runtime with simulated controllers

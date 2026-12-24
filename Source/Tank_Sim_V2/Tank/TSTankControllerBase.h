@@ -770,6 +770,15 @@ public:
 	// Blueprint has had the drive input, and every Tick before the movement component reads it.
 	void UpdateTrackedSteering(float DeltaTime);
 
+	// Off: Chaos brakes at full force for any brake input (bReverseAsBrake). On: the brake follows the pedal,
+	// from the idle brake (foot off everything) up to full.
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Brake")
+	bool bGradualBrake = false;
+
+	// Server only, after UpdateTrackedSteering. Input against the movement brakes; once stopped, the normal
+	// reverse / forward behaviour takes over again.
+	void UpdateGradualBrake();
+
 	// Which seat components ride the turret. The Driver is deliberately absent - the driver's station
 	// is in the hull and must NOT rotate with the gun.
 	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Crew Station")
@@ -1423,6 +1432,7 @@ private:
 	void UpdateInteriorGauges(float DeltaTime);
 
 	bool bTrackedTurnActive = false;
+	bool bGradualBrakeActive = false;
 	float TrackedYawIntegral = 0.f;
 
 	// Engine RPM / 10 in one byte, and the current gear. Written by the server only.

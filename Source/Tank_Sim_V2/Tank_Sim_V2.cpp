@@ -2,7 +2,16 @@
 
 #include "Tank_Sim_V2.h"
 #include "Modules/ModuleManager.h"
+#include "Player/TSWheelInputSubsystem.h"
 
 DEFINE_LOG_CATEGORY(LogTankSim);
 
-IMPLEMENT_PRIMARY_GAME_MODULE( FDefaultGameModuleImpl, Tank_Sim_V2, "Tank_Sim_V2" );
+class FTankSimModule : public FDefaultGameModuleImpl
+{
+	virtual void StartupModule() override
+	{
+		FTSWheelKeys::Register();
+	}
+};
+
+IMPLEMENT_PRIMARY_GAME_MODULE( FTankSimModule, Tank_Sim_V2, "Tank_Sim_V2" );

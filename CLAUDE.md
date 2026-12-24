@@ -302,6 +302,7 @@ and map work goes through MCP and loads none of them: read the matching file fir
 | Voice | [docs/claude/voice.md](docs/claude/voice.md) | voice routing, channels, voice UI |
 | AI tanks | [docs/claude/ai-tanks.md](docs/claude/ai-tanks.md) | `UTSTankAIComponent`, `ATSAITankSpawner`, AI console commands |
 | T-72M1 | [docs/claude/t72.md](docs/claude/t72.md) | the T-72 tank: assets, values, credit, what is tested |
+| Steering wheel (Logitech G29) | [docs/claude/wheel-g29.md](docs/claude/wheel-g29.md) | wheel and pedal input, testing it without a wheel |
 | Sky, weather, environment panel | [docs/claude/environment.md](docs/claude/environment.md) | Ultra Dynamic Sky/Weather, the host ENVIRONMENT panel, `UTSEnvironmentComponent` |
 | **UI look (all widgets)** | [docs/claude/ui-style.md](docs/claude/ui-style.md) | building or changing ANY widget or panel - everything follows the CREW ASSIGNMENT console look |
 

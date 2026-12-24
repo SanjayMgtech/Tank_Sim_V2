@@ -362,9 +362,9 @@ void ATSTankControllerBase::BeginPlay()
 	ReceivedAimPoint = GetActorLocation() + GetActorForwardVector() * DefaultAimDistance;
 
 	ApplyVehicleSimulationAuthorityPolicy();
-	if (bTrackedSteering && GetVehicleMovementComponent())
+	if ((bTrackedSteering || bGradualBrake) && GetVehicleMovementComponent())
 	{
-		// UpdateTrackedSteering must have the last word on the inputs before Chaos reads them.
+		// UpdateTrackedSteering and UpdateGradualBrake must have the last word on the inputs before Chaos reads them.
 		GetVehicleMovementComponent()->AddTickPrerequisiteActor(this);
 	}
 	AttachTurretCrewSeats();
@@ -395,6 +395,7 @@ void ATSTankControllerBase::Tick(float InDeltaSeconds)
 	Super::Tick(InDeltaSeconds);
 
 	UpdateTrackedSteering(InDeltaSeconds);
+	UpdateGradualBrake();
 
 	// Levers before the capture, for the same reason the capture goes after Super: whatever a crew
 	// view renders should show this frame's state, not last frame's.
@@ -1525,13 +1526,12 @@ void ATSTankControllerBase::UpdateTrackedSteering(float DeltaTime)
 	// Nobody changes up in the middle of a hard turn: hold the gear, and change down only when the engine would
 	// labour. A light correction leaves the gearbox alone, or a stick slightly off centre would pin it in 1st.
 	const bool bHoldGear = Steer >= 0.5f;
-	Move->SetUseAutomaticGears(!bHoldGear);
 	const int32 Gear = FMath::Min(Move->GetCurrentGear() != 0 ? Move->GetCurrentGear() : Move->GetTargetGear(), Gearbox.ForwardGearRatios.Num());
-	if (bHoldGear && Gear > 1 && Move->GetCurrentGear() == Move->GetTargetGear()
-		&& Speed < SpeedAtRpm(Gearbox.ChangeDownRPM, Gearbox.ForwardGearRatios[Gear - 1]))
-	{
-		Move->SetTargetGear(Gear - 1, false);
-	}
+
+	// Changing down is left to the automatic gearbox: SetTargetGear(Gear - 1) in manual mode was measured to do
+	// nothing (cause not found). The revs are too low for it to change up here.
+	const bool bLabouring = Gear > 1 && FMath::Abs(Speed) < SpeedAtRpm(Gearbox.ChangeDownRPM * 1.05f, Gearbox.ForwardGearRatios[Gear - 1]);
+	Move->SetUseAutomaticGears(!bHoldGear || bLabouring);
 
 	const bool bReverse = Gear < 0;
 	const float OuterRatio = bReverse ? Gearbox.ReverseGearRatios[0] : Gearbox.ForwardGearRatios[FMath::Max(Gear, 1) - 1];
@@ -1568,6 +1568,42 @@ void ATSTankControllerBase::UpdateTrackedSteering(float DeltaTime)
 	const float Error = WantedYaw - YawRate;
 	TrackedYawIntegral = FMath::Clamp(TrackedYawIntegral + Error * DeltaTime * 4.f, -1.f, 1.f);
 	Move->SetYawInput(Error * 1.5f + TrackedYawIntegral);
+}
+
+void ATSTankControllerBase::UpdateGradualBrake()
+{
+	if (!bGradualBrake || !HasAuthority())
+	{
+		return;
+	}
+	UChaosVehicleMovementComponent* Move = GetVehicleMovementComponent();
+	const UTSTankControlComponent* DriveControl = FindComponentByClass<UTSTankControlComponent>();
+	if (!Move || !DriveControl)
+	{
+		return;
+	}
+
+	const float Pedal = DriveControl->GetCurrentDriveInput().X;
+	const float Speed = Move->GetForwardSpeed();
+	constexpr float StoppedSpeedCm = 50.f;
+	const bool bBraking = !IsWrecked() && FMath::Abs(Pedal) > 0.01f && FMath::Abs(Speed) > StoppedSpeedCm && Pedal * Speed < 0.f;
+
+	if (bBraking)
+	{
+		// With bReverseAsBrake on, Chaos turns any brake input into full brake and selects reverse while still rolling.
+		Move->bReverseAsBrake = false;
+		Move->SetThrottleInput(0.f);
+		// IdleBrakeInput is protected in Chaos.
+		static const FFloatProperty* IdleBrakeProperty = FindFProperty<FFloatProperty>(UChaosVehicleMovementComponent::StaticClass(), TEXT("IdleBrakeInput"));
+		const float IdleBrake = IdleBrakeProperty ? IdleBrakeProperty->GetPropertyValue_InContainer(Move) : 0.f;
+		Move->SetBrakeInput(FMath::Lerp(IdleBrake, 1.f, FMath::Abs(Pedal)));
+	}
+	else if (bGradualBrakeActive)
+	{
+		Move->bReverseAsBrake = true;
+		Move->SetBrakeInput(FMath::Max(-Pedal, 0.f));
+	}
+	bGradualBrakeActive = bBraking;
 }
 
 FVector ATSTankControllerBase::GetTurretPivotLocation() const

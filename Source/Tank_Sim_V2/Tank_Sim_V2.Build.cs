@@ -18,6 +18,8 @@ public class Tank_Sim_V2 : ModuleRules
 		{
 			"Slate",
 			"SlateCore",
+			// IPlatformInputDeviceMapper, for the steering wheel keys.
+			"ApplicationCore",
 			"UMG",
 			"Sockets",
 			"OnlineSubsystem",
@@ -28,6 +30,12 @@ public class Tank_Sim_V2 : ModuleRules
 			// Both are needed - one for the enum, one for the calls.
 			"XRBase",
 		});
+
+		// Joystick API for the steering wheel (Player/TSWheelInputSubsystem).
+		if (Target.Platform == UnrealTargetPlatform.Win64)
+		{
+			PublicSystemLibraries.Add("winmm.lib");
+		}
 
 		// The VoiceChat module is header-only (interfaces resolved at runtime via IModularFeatures) and
 		// is ClientOnly, so it is referenced as an include path rather than a normal link dependency -

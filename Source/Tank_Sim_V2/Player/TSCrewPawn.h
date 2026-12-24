@@ -38,6 +38,8 @@ class ATSCrewPawn : public APawn
 	// Automation tests (Tests/TSManualDrivingTests.cpp) drive the private input handlers and read
 	// private state through this, so they exercise the real code paths rather than a copy of them.
 	friend struct FTSManualDrivingTestAccess;
+	friend class UTSWheelInputSubsystem;
+	friend class FTSWheelMappingTest;
 
 public:
 	ATSCrewPawn();
@@ -409,6 +411,25 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Input")
 	TObjectPtr<UInputAction> IA_LeverGripRight;
+
+	// --- Steering wheel (Logitech G29), mapped in IMC_Driver. Read by UTSWheelInputSubsystem, not bound here.
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Input|Steering Wheel")
+	TObjectPtr<UInputAction> IA_WheelSteering;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Input|Steering Wheel")
+	TObjectPtr<UInputAction> IA_WheelGas;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Input|Steering Wheel")
+	TObjectPtr<UInputAction> IA_WheelBrake;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Input|Steering Wheel")
+	TObjectPtr<UInputAction> IA_WheelReverse;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Input|Steering Wheel")
+	TObjectPtr<UInputAction> IA_WheelLeftLever;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Input|Steering Wheel")
+	TObjectPtr<UInputAction> IA_WheelRightLever;
 
 	// --- Manual driving FEEDBACK: what tells the player they have hold of a lever ----------------
 	// Every asset here is Blueprint data (RULE 2 - nothing is loaded in C++); BP_TSVRPawn sets them.

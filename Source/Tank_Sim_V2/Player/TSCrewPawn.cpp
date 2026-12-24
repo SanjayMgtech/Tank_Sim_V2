@@ -23,6 +23,7 @@
 #include "UI/TSVRHandComponent.h"
 #include "Player/TSTankPlayerController.h"
 #include "Player/TSTankPlayerState.h"
+#include "Player/TSWheelInputSubsystem.h"
 #include "Net/UnrealNetwork.h"
 #include "Player/TSVRModeLibrary.h"
 #include "UI/TSUISubsystem.h"
@@ -773,6 +774,13 @@ void ATSCrewPawn::Input_Drive(const FInputActionValue& Value)
 	// The release path is deliberately NOT gated (see Input_DriveReleased): switching mode mid-hold
 	// must still be able to stop the tank.
 	if (GetDriveControlMode() == ETSDriveControlMode::Manual)
+	{
+		return;
+	}
+
+	// Same reason: a steering wheel in use sends its own command every frame.
+	const UTSWheelInputSubsystem* Wheel = GetWorld() ? GetWorld()->GetSubsystem<UTSWheelInputSubsystem>() : nullptr;
+	if (Wheel && Wheel->IsDriving())
 	{
 		return;
 	}
