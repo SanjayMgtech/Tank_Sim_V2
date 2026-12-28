@@ -18,6 +18,8 @@
 #if PLATFORM_WINDOWS
 #include "Windows/AllowWindowsPlatformTypes.h"
 #include <mmsystem.h>
+// Unreal's sound code has its own PlaySound.
+#undef PlaySound
 #include "Windows/HideWindowsPlatformTypes.h"
 #endif
 

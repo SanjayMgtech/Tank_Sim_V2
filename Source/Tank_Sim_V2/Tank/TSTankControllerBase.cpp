@@ -1295,11 +1295,7 @@ namespace
 
 void ATSTankControllerBase::UpdateInteriorGauges(float DeltaTime)
 {
-	if (InteriorGauges.Num() == 0)
-	{
-		return;
-	}
-
+	// Also for tanks without gauges: the bass shaker (UTSShakerSubsystem) reads both.
 	if (HasAuthority())
 	{
 		UChaosWheeledVehicleMovementComponent* Move = Cast<UChaosWheeledVehicleMovementComponent>(GetVehicleMovementComponent());
@@ -1309,6 +1305,10 @@ void ATSTankControllerBase::UpdateInteriorGauges(float DeltaTime)
 		const UTSDriverControlsComponent* Controls = GetDriverControls();
 		const int32 Gear = !bEngineRuns ? 0 : Controls && Controls->IsManualGears() ? Controls->GetSelectedGear() : Move->GetCurrentGear();
 		RepEngineGear = static_cast<int8>(FMath::Clamp(Gear, -127, 127));
+	}
+	if (InteriorGauges.Num() == 0)
+	{
+		return;
 	}
 
 	const bool bFirst = DisplayGaugeAngles.Num() != InteriorGauges.Num();
