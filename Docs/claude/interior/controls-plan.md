@@ -62,7 +62,7 @@ pedals.
 | A0 | ✅ Driver head in the right place | `DriverSeat` (191.1, 1.3, 149.8), set by the human 2026-12-21 | verified on a fresh spawn |
 | A1 | ❌ Driver panel - DROPPED 2026-12-22 (user) | speed is on the real dials (C1); its vision-mode buttons become dash switches in A4 | - |
 | A2 | ✅ Commander screen (2026-12-22) | `CommanderScreen` widget component in front of `SM_Commander_Lower_Display` ([t90.md](t90.md)) | seen from the seat on desktop; owed: headset look, clicking / poking its buttons |
-| A3 | Pilot lamps | 12 small emissive mesh components named `Lamp_<State>` over the lenses; C++ lights them from tank state (engine running, Levers mode, damaged, low ammo, reverse) | PIE: lamp on/off follows state; unit test of the state -> lamp map |
+| A3 | ✅ Pilot lamps on the T-72 (2026-12-24); T-90: not placed yet | `Lamp_<ETSInteriorLamp>` mesh components, server decides, one replicated bitmask ([t72.md](../t72.md), "Driver warning lamps") | `TankSim.Interior.Lamps`; lamps followed a two-process drive on the client |
 | A4 | Switches by poke / click | One `UTSInteriorSwitchComponent` (widget-less box) per switch, named `Switch_<Action>`, placed on the toggle bank and gunner wall. Poke (VR) or click (desktop) calls the SAME server function as the key - no second path. First set: DRIVER vision mode (the T-90 has no driver panel), commander vision mode, station toggle, request intel; gunner select cannon / MG, reload | automation test: pressing a switch == pressing the key (same RPC, same permission check); PIE log |
 | A5 | Handset -> intercom | Grab `SM_Gunner_Handset` area (VR) = push-to-talk on the crew channel ([voice.md](../voice.md)) | voice routing test + headset |
 
@@ -82,4 +82,4 @@ Verified after import: old 6 bones unchanged (0.0000 diff), new bones within 0.0
 | C5 | Sight zoom knob | `Gunner_Knurl` turn = sight FOV | PIE: FOV changes |
 
 ### Not planned yet
-Open hatches / turn out, clutch pedal + gear lever, ammo carousel (model has none).
+Open hatches / turn out, ammo carousel (model has none). Clutch, gear lever, parking brake and horn: done on the T-72 2026-12-28 ([t72.md](../t72.md)).

@@ -8,7 +8,7 @@
 //     TSWheel status            what is connected and what it reads
 //     TSWheel scan              look again, for a wheel plugged in after the game started
 //
-// Test without a wheel (not in Shipping): -TSWheelSim="seconds,steer,gas,brake,buttons;..." seconds count from
+// Test without a wheel (not in Shipping): -TSWheelSim="seconds,steer,gas,brake,buttons,clutch;..." seconds count from
 // taking the Driver seat, each line holds until the next. It feeds the same keys as a real wheel.
 #pragma once
 
@@ -28,6 +28,7 @@ struct FTSWheelKeys
 	static const FKey Steering;	// -1..1 over the wheel's whole turning range
 	static const FKey Gas;		// 0 (up) .. 1 (down)
 	static const FKey Brake;
+	static const FKey Clutch;
 
 	// Numbered from 0, as Windows reports them: 0 = X, 4 = right paddle, 5 = left paddle.
 	static FKey Button(int32 Index);
@@ -41,6 +42,7 @@ struct FTSWheelState
 	float Steering = 0.f;
 	float Gas = 0.f;
 	float Brake = 0.f;
+	float Clutch = 0.f;
 	uint32 Buttons = 0;
 
 	bool IsPressed(int32 Button) const { return Button >= 0 && Button < 32 && (Buttons & (1u << Button)) != 0; }
@@ -69,6 +71,9 @@ struct FTSWheelAxes
 	UPROPERTY() ETSWheelAxis GasAxis = ETSWheelAxis::Y;
 	UPROPERTY() ETSWheelAxis BrakeAxis = ETSWheelAxis::R;
 
+	// Not confirmed on a real G29: "TSWheel status" prints every axis, so press the pedal and look which one moves.
+	UPROPERTY() ETSWheelAxis ClutchAxis = ETSWheelAxis::U;
+
 	// The G29's pedals read maximum when released.
 	UPROPERTY() bool bPedalsInverted = true;
 };
@@ -93,7 +98,8 @@ public:
 
 	// X throttle, Y steering, as ServerSetDriveInput wants them. In the simulator negative throttle is brake AND
 	// reverse, so the brake pedal lets go once the tank has stopped. Turning the wheel of a parked tank does nothing.
-	static FVector2D ComputeWheelDrive(const FTSWheelCommand& Command, bool bReverse, float ForwardSpeedCm);
+	// With the gear selector in the driver's hand gas is gas, brake is brake, and the selector picks the direction.
+	static FVector2D ComputeWheelDrive(const FTSWheelCommand& Command, bool bReverse, float ForwardSpeedCm, bool bManualGears = false);
 
 	// Raw axis value to 0..1.
 	static float NormalizeAxis(uint32 Raw, uint32 Min, uint32 Max);
@@ -121,6 +127,7 @@ private:
 	double NextScanTime = 0.0;
 
 	FTSWheelState Last;
+	FString RawAxes;
 
 	// Input keys are latched by Unreal, so what was sent has to be let go again.
 	bool bKeysSent = false;
@@ -130,6 +137,7 @@ private:
 	// A pedal counts only after it has been seen released: before its first report it can read half pressed.
 	bool bGasArmed = false;
 	bool bBrakeArmed = false;
+	bool bClutchArmed = false;
 
 	bool bReverse = false;
 	bool bReverseButtonWasDown = false;

@@ -29,6 +29,7 @@ class UWidgetInteractionComponent;
 class UInputMappingContext;
 class UInputAction;
 struct FInputActionValue;
+enum class ETSDriverControl : uint8;
 
 UCLASS(Abstract)
 class ATSCrewPawn : public APawn
@@ -431,6 +432,40 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Input|Steering Wheel")
 	TObjectPtr<UInputAction> IA_WheelRightLever;
 
+	// --- The T-72's own controls (UTSDriverControlsComponent), mapped in IMC_Driver -----------------
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Input|Driver Controls")
+	TObjectPtr<UInputAction> IA_DriverClutch;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Input|Driver Controls")
+	TObjectPtr<UInputAction> IA_DriverGearUp;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Input|Driver Controls")
+	TObjectPtr<UInputAction> IA_DriverGearDown;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Input|Driver Controls")
+	TObjectPtr<UInputAction> IA_DriverManualGears;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Input|Driver Controls")
+	TObjectPtr<UInputAction> IA_DriverParkingBrake;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Input|Driver Controls")
+	TObjectPtr<UInputAction> IA_DriverHorn;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Input|Driver Controls")
+	TObjectPtr<UInputAction> IA_DriverTurnLeft;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Input|Driver Controls")
+	TObjectPtr<UInputAction> IA_DriverTurnRight;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Input|Driver Controls")
+	TObjectPtr<UInputAction> IA_DriverHandThrottle;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Input|Driver Controls")
+	TObjectPtr<UInputAction> IA_DriverDomeLight;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Input|Driver Controls")
+	TObjectPtr<UInputAction> IA_DriverGyroSet;
+
 	// --- Manual driving FEEDBACK: what tells the player they have hold of a lever ----------------
 	// Every asset here is Blueprint data (RULE 2 - nothing is loaded in C++); BP_TSVRPawn sets them.
 	// Leaving one unset simply turns that cue off.
@@ -676,6 +711,39 @@ private:
 	// the stick, or a mid-join player is stuck with nothing.
 	UFUNCTION(BlueprintPure, Category = "Tank Simulation|Control")
 	ETSDriveControlMode GetDriveControlMode() const;
+
+	void Input_DriverClutch(const FInputActionValue& Value);
+	void Input_DriverClutchReleased(const FInputActionValue& Value);
+	void Input_DriverHorn(const FInputActionValue& Value);
+	void Input_DriverHornReleased(const FInputActionValue& Value);
+	void Input_DriverHandThrottle(const FInputActionValue& Value);
+	void Input_DriverGyroSet(const FInputActionValue& Value);
+	void SendDriverControl(ETSDriverControl Control, float Value);
+
+	// A held key: one step at once, then ten a second. FastStep takes over after a second.
+	void SendDriverControlSteps(ETSDriverControl Control, float Direction, float Step, float FastStep);
+	void SendClutch(float Value);
+	void SendHorn(bool bPressed);
+
+	// VR: a hand on the selector knob, the brake latch, the horn button, the turn switch, the hand throttle, the dome
+	// light's switch or the gyro's knob.
+	bool IsLocalDriverInVR() const;
+	class UTSDriverControlsComponent* GetDriverControls() const;
+	bool TryGrabDriverControl(bool bLeft);
+	void ReleaseDriverControl(bool bLeft);
+	void UpdateDriverControlHands();
+	void ResetDriverControls();
+
+	enum class EGearHand : uint8 { None, Left, Right };
+	EGearHand GearHand = EGearHand::None;
+	FName HeldDriverPart;
+	float HeldTwistDeg = 0.f;
+	double NextHandShiftTime = 0.0;
+	double NextControlStepTime = 0.0;
+	double ControlHeldSince = 0.0;
+	float SentClutch = 0.f;
+	bool bSentHorn = false;
+	bool bFingerOnHorn = false;
 
 	void Input_AimTurret(const FInputActionValue& Value);
 	void Input_FireMainCannon(const FInputActionValue& Value);

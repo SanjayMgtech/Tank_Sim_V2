@@ -1,0 +1,560 @@
+#include "Tank/TSDriverControlsComponent.h"
+
+#include "ChaosWheeledVehicleMovementComponent.h"
+#include "Components/AudioComponent.h"
+#include "Components/LightComponent.h"
+#include "Components/PrimitiveComponent.h"
+#include "Components/SceneComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Core/TSTypes.h"
+#include "GameFramework/GameStateBase.h"
+#include "Kismet/GameplayStatics.h"
+#include "Net/UnrealNetwork.h"
+#include "Player/TSTankPlayerState.h"
+#include "Tank/TSTankControllerBase.h"
+#include "Tank/TSTankCrewComponent.h"
+#include "Tank_Sim_V2.h"
+
+namespace
+{
+	const FName PartClutch(TEXT("Clutch"));
+	const FName PartBrake(TEXT("Brake"));
+	const FName PartFuel(TEXT("Fuel"));
+	const FString PartPrefix(TEXT("DriverPart_"));
+	const FString WorkedSuffix(TEXT("_Worked"));
+	const FString GrabSuffix(TEXT("_Grab"));
+
+	// Reverse, neutral and seven forward gears.
+	constexpr float SelectorSteps = 8.f;
+
+	constexpr int32 MilsPerTurn = 6000;
+}
+
+const FName UTSDriverControlsComponent::PartGearLever(TEXT("GearLever"));
+const FName UTSDriverControlsComponent::PartBrakeLatch(TEXT("BrakeLatch"));
+const FName UTSDriverControlsComponent::PartHorn(TEXT("Horn"));
+const FName UTSDriverControlsComponent::PartTurnSwitch(TEXT("TurnSwitch"));
+const FName UTSDriverControlsComponent::PartHandThrottle(TEXT("HandThrottle"));
+const FName UTSDriverControlsComponent::PartDomeSwitch(TEXT("DomeSwitch"));
+const FName UTSDriverControlsComponent::PartGyroKnob(TEXT("GyroKnob"));
+
+UTSDriverControlsComponent::UTSDriverControlsComponent()
+{
+	PrimaryComponentTick.bCanEverTick = true;
+	SetIsReplicatedByDefault(true);
+}
+
+void UTSDriverControlsComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(UTSDriverControlsComponent, RepClutch);
+	DOREPLIFETIME(UTSDriverControlsComponent, GearLever);
+	DOREPLIFETIME(UTSDriverControlsComponent, bManualGears);
+	DOREPLIFETIME(UTSDriverControlsComponent, bParkingBrake);
+	DOREPLIFETIME(UTSDriverControlsComponent, bHorn);
+	DOREPLIFETIME(UTSDriverControlsComponent, TurnSignal);
+	DOREPLIFETIME(UTSDriverControlsComponent, RepHandThrottle);
+	DOREPLIFETIME(UTSDriverControlsComponent, bDomeLight);
+	DOREPLIFETIME(UTSDriverControlsComponent, GyroSetMils);
+}
+
+void UTSDriverControlsComponent::BeginPlay()
+{
+	Super::BeginPlay();
+	FindParts();
+
+	TInlineComponentArray<USkeletalMeshComponent*> Meshes(GetOwner());
+	for (const FName& Bone : ReplacedInteriorBones)
+	{
+		bool bFound = false;
+		for (USkeletalMeshComponent* MeshComp : Meshes)
+		{
+			if (MeshComp->GetBoneIndex(Bone) != INDEX_NONE)
+			{
+				MeshComp->HideBoneByName(Bone, PBO_None);
+				bFound = true;
+			}
+		}
+		if (!bFound)
+		{
+			UE_LOG(LogTankSim, Warning, TEXT("[DriverControls] %s: no interior bone '%s' to hide."), *GetNameSafe(GetOwner()), *Bone.ToString());
+		}
+	}
+}
+
+void UTSDriverControlsComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (HornAudio)
+	{
+		HornAudio->Stop();
+	}
+	Super::EndPlay(EndPlayReason);
+}
+
+void UTSDriverControlsComponent::FindParts()
+{
+	TInlineComponentArray<USceneComponent*> Scenes(GetOwner());
+	for (USceneComponent* Scene : Scenes)
+	{
+		FString Name = Scene->GetName();
+		UPrimitiveComponent* Primitive = Cast<UPrimitiveComponent>(Scene);
+		if (Primitive && Name.StartsWith(TEXT("TurnLamp_")))
+		{
+			TurnLamps.Add(Primitive, Name.StartsWith(TEXT("TurnLamp_Left")) ? -1 : Name.StartsWith(TEXT("TurnLamp_Right")) ? 1 : 0);
+		}
+		else if (Primitive && Name.StartsWith(TEXT("DomeLamp")))
+		{
+			DomeLamps.Add(Primitive);
+		}
+		else if (Name == TEXT("DriverDomeLight"))
+		{
+			DomeLight = Cast<ULightComponent>(Scene);
+			DomeIntensity = DomeLight.IsValid() ? DomeLight->Intensity : 0.f;
+		}
+		else if (Name == TEXT("GyroDrum"))
+		{
+			GyroDrum = Scene;
+			GyroRest = Scene->GetRelativeRotation().Quaternion();
+		}
+		if (Name.RemoveFromStart(PartPrefix) && !Name.EndsWith(WorkedSuffix) && !Name.EndsWith(GrabSuffix))
+		{
+			USceneComponent* const* Worked = Scenes.FindByPredicate(
+				[&](const USceneComponent* Other) { return Other->GetName() == PartPrefix + Name + WorkedSuffix; });
+			if (!Worked && Name != PartGyroKnob.ToString())
+			{
+				UE_LOG(LogTankSim, Warning, TEXT("[DriverControls] %s: %s has no %s%s%s beside it, so it will not move."),
+					*GetNameSafe(GetOwner()), *Scene->GetName(), *PartPrefix, *Name, *WorkedSuffix);
+			}
+			FPart& Part = Parts.Add(FName(*Name));
+			Part.Component = Scene;
+			Part.Rest = Scene->GetRelativeTransform();
+			Part.Worked = Worked ? (*Worked)->GetRelativeTransform() : Part.Rest;
+		}
+	}
+	if (Parts.IsEmpty())
+	{
+		UE_LOG(LogTankSim, Warning, TEXT("[DriverControls] %s has no DriverPart_* components: the controls work but cannot be seen."), *GetNameSafe(GetOwner()));
+	}
+}
+
+USceneComponent* UTSDriverControlsComponent::GetPart(FName PartName) const
+{
+	const FPart* Part = Parts.Find(PartName);
+	return Part ? Part->Component.Get() : nullptr;
+}
+
+bool UTSDriverControlsComponent::GetPartGrabLocation(FName PartName, FVector& OutLocation) const
+{
+	const USceneComponent* Scene = GetPart(PartName);
+	if (!Scene)
+	{
+		return false;
+	}
+	OutLocation = Scene->GetComponentLocation();
+	for (const USceneComponent* Child : Scene->GetAttachChildren())
+	{
+		if (Child && Child->GetName() == Scene->GetName() + GrabSuffix)
+		{
+			OutLocation = Child->GetComponentLocation();
+		}
+	}
+	return true;
+}
+
+float UTSDriverControlsComponent::GetPartAlphaAtHand(FName PartName, const FVector& HandLocation, float Fallback) const
+{
+	const FPart* Part = Parts.Find(PartName);
+	const USceneComponent* Scene = Part ? Part->Component.Get() : nullptr;
+	FVector Knob;
+	if (!Scene || !Scene->GetAttachParent() || !GetPartGrabLocation(PartName, Knob))
+	{
+		return Fallback;
+	}
+	const FVector KnobLocal = Scene->GetComponentTransform().InverseTransformPosition(Knob);
+	const FTransform Base = Scene->GetAttachParent()->GetSocketTransform(Scene->GetAttachSocketName());
+	const FVector First = (Part->Rest * Base).TransformPosition(KnobLocal);
+	const FVector Travel = (Part->Worked * Base).TransformPosition(KnobLocal) - First;
+	return Travel.IsNearlyZero() ? Fallback
+		: static_cast<float>(FMath::Clamp(FVector::DotProduct(HandLocation - First, Travel) / Travel.SizeSquared(), 0.0, 1.0));
+}
+
+int32 UTSDriverControlsComponent::GetGearAtHand(const FVector& HandLocation) const
+{
+	return FMath::RoundToInt(GetPartAlphaAtHand(PartGearLever, HandLocation, (GearLever + 1) / SelectorSteps) * SelectorSteps) - 1;
+}
+
+int32 UTSDriverControlsComponent::ComputeGyroReading(float HullYawDeg, int32 SetMils)
+{
+	const int32 Mils = FMath::RoundToInt(HullYawDeg / 360.f * MilsPerTurn) + SetMils;
+	return ((Mils % MilsPerTurn) + MilsPerTurn) % MilsPerTurn;
+}
+
+int32 UTSDriverControlsComponent::GetGyroReading() const
+{
+	return ComputeGyroReading(GetOwner() ? GetOwner()->GetActorRotation().Yaw : 0.f, GyroSetMils);
+}
+
+float UTSDriverControlsComponent::ComputeDriveWithHandThrottle(float Drive, float HandThrottle)
+{
+	return Drive < -0.01f ? Drive : FMath::Max(Drive, HandThrottle);
+}
+
+float UTSDriverControlsComponent::ComputeClutchGrip(float Clutch)
+{
+	return FMath::Clamp(1.f - Clutch / ClutchReleasePoint, 0.f, 1.f);
+}
+
+bool UTSDriverControlsComponent::IsDownshiftLocked(int32 Gear, float EngineRpmInGear, float LockRpm)
+{
+	return Gear >= 5 && EngineRpmInGear > LockRpm;
+}
+
+ETSDriverControlResult UTSDriverControlsComponent::ComputeShift(int32 Gear, int32 Step, int32 NumForwardGears, float Clutch, bool bLocked)
+{
+	const int32 Wanted = Gear + FMath::Sign(Step);
+	if (Wanted < -1 || Wanted > NumForwardGears)
+	{
+		return ETSDriverControlResult::EndOfTravel;
+	}
+	if (Clutch < ClutchReleasePoint)
+	{
+		return ETSDriverControlResult::NeedsClutch;
+	}
+	return Step < 0 && bLocked ? ETSDriverControlResult::TooFast : ETSDriverControlResult::Done;
+}
+
+ETSDriverControlResult UTSDriverControlsComponent::TryControl(const ATSTankPlayerState* Requester, ETSDriverControl Control, float Value)
+{
+	const UTSTankCrewComponent* Crew = GetOwner() ? GetOwner()->FindComponentByClass<UTSTankCrewComponent>() : nullptr;
+	if (!Requester || !Crew || !GetOwner()->HasAuthority()
+		|| !FTSPermissions::HasFullAccess(Requester->GetCrewRole(), ETSCapability::Drive) || !Crew->HasAccess(Requester, ETSCrewRole::Driver))
+	{
+		return ETSDriverControlResult::Denied;
+	}
+	return ApplyControl(Control, Value);
+}
+
+ETSDriverControlResult UTSDriverControlsComponent::ApplyControl(ETSDriverControl Control, float Value)
+{
+	const ATSTankControllerBase* Tank = Cast<ATSTankControllerBase>(GetOwner());
+	const UChaosWheeledVehicleMovementComponent* Move = Tank ? Cast<UChaosWheeledVehicleMovementComponent>(Tank->GetVehicleMovementComponent()) : nullptr;
+
+	switch (Control)
+	{
+	case ETSDriverControl::Clutch:
+		RepClutch = static_cast<uint8>(FMath::RoundToInt(FMath::Clamp(Value, 0.f, 1.f) * 255.f));
+		return ETSDriverControlResult::Done;
+
+	case ETSDriverControl::Horn:
+		bHorn = Value > 0.5f;
+		OnRep_Horn();
+		return ETSDriverControlResult::Done;
+
+	case ETSDriverControl::HandThrottle:
+		RepHandThrottle = static_cast<uint8>(FMath::RoundToInt(FMath::Clamp(GetHandThrottle() + Value, 0.f, 1.f) * 255.f));
+		return ETSDriverControlResult::Done;
+
+	case ETSDriverControl::GyroSet:
+		GyroSetMils = static_cast<int16>(ComputeGyroReading(0.f, GyroSetMils + FMath::RoundToInt(FMath::Clamp(Value, -3000.f, 3000.f))));
+		return ETSDriverControlResult::Done;
+
+	case ETSDriverControl::TurnSignal:
+		TurnSignal = static_cast<int8>(FMath::Clamp(TurnSignal + (Value < 0.f ? -1 : 1), -1, 1));
+		return ETSDriverControlResult::Done;
+
+	case ETSDriverControl::DomeLight:
+		bDomeLight = !bDomeLight;
+		return ETSDriverControlResult::Done;
+
+	case ETSDriverControl::ParkingBrake:
+		bParkingBrake = !bParkingBrake;
+		break;
+
+	case ETSDriverControl::ManualGears:
+		bManualGears = !bManualGears;
+		if (bManualGears)
+		{
+			// Take over in the gear the tank is in; a standing tank starts in neutral.
+			GearLever = Move && FMath::Abs(Move->GetForwardSpeed()) > 50.f ? static_cast<int8>(Move->GetCurrentGear()) : 0;
+		}
+		break;
+
+	case ETSDriverControl::GearUp:
+	case ETSDriverControl::GearDown:
+	{
+		if (!bManualGears)
+		{
+			return ETSDriverControlResult::NeedsManual;
+		}
+		const int32 Step = Control == ETSDriverControl::GearUp ? 1 : -1;
+		const ETSDriverControlResult Result = ComputeShift(GearLever, Step, Move ? Move->TransmissionSetup.ForwardGearRatios.Num() : 7, GetClutch(), bGearLocked);
+		if (Result != ETSDriverControlResult::Done)
+		{
+			return Result;
+		}
+		GearLever = static_cast<int8>(GearLever + Step);
+		break;
+	}
+	}
+
+	UE_LOG(LogTankSim, Log, TEXT("[DriverControls] %s: %s gears, selector %d, parking brake %s"), *GetNameSafe(GetOwner()),
+		bManualGears ? TEXT("manual") : TEXT("automatic"), GearLever, bParkingBrake ? TEXT("ON") : TEXT("off"));
+	return ETSDriverControlResult::Done;
+}
+
+void UTSDriverControlsComponent::ResetControls()
+{
+	RepClutch = 0;
+	GearLever = 0;
+	bManualGears = false;
+	bParkingBrake = false;
+	TurnSignal = 0;
+	RepHandThrottle = 0;
+	bDomeLight = false;
+	if (bHorn)
+	{
+		bHorn = false;
+		OnRep_Horn();
+	}
+}
+
+void UTSDriverControlsComponent::UpdateGearLock(const UChaosWheeledVehicleMovementComponent& Move)
+{
+	const TArray<float>& Ratios = Move.TransmissionSetup.ForwardGearRatios;
+	bGearLocked = false;
+	if (bManualGears && Ratios.IsValidIndex(GearLever - 1) && !Move.Wheels.IsEmpty() && Move.Wheels[0])
+	{
+		// From the road speed, because the clutch is down while the lever moves.
+		const float WheelRpm = FMath::Abs(Move.GetForwardSpeed()) / (UE_TWO_PI * Move.Wheels[0]->WheelRadius) * 60.f;
+		bGearLocked = IsDownshiftLocked(GearLever, WheelRpm * Ratios[GearLever - 1] * Move.TransmissionSetup.FinalRatio, DownshiftLockRpm);
+	}
+}
+
+bool UTSDriverControlsComponent::ApplyToVehicle(ATSTankControllerBase& Tank, UChaosWheeledVehicleMovementComponent& Move, float Drive, float ThrottleCap)
+{
+	UpdateGearLock(Move);
+
+	const float Grip = ComputeClutchGrip(GetClutch());
+	if (Tank.IsWrecked() || (!bManualGears && !bParkingBrake && RepHandThrottle == 0 && Grip >= 1.f))
+	{
+		if (bOverriding)
+		{
+			bOverriding = false;
+			Move.bReverseAsBrake = true;
+			Move.SetUseAutomaticGears(true);
+			// Pedal up: back into the gear it was in, not into 1st.
+			const int32 Forward = Move.GetCurrentGear() > 0 ? Move.GetCurrentGear() : AutoGearBeforeClutch;
+			Move.SetTargetGear(Drive < 0.f && Move.GetForwardSpeed() < 50.f ? -1 : Forward, true);
+			Move.SetThrottleInput(FMath::Max(Drive, 0.f));
+			Move.SetBrakeInput(FMath::Max(-Drive, 0.f));
+		}
+		return false;
+	}
+
+	if (!bOverriding)
+	{
+		bOverriding = true;
+		AutoGearBeforeClutch = FMath::Max(Move.GetCurrentGear(), 1);
+	}
+
+	Drive = ComputeDriveWithHandThrottle(Drive, GetHandThrottle());
+
+	// The brake pedal must never select reverse here.
+	Move.bReverseAsBrake = false;
+
+	// With automatic gears a negative input is brake first and reverse once stopped; by hand it is only the brake.
+	const bool bAutoReverse = !bManualGears && Drive < -0.01f && Move.GetForwardSpeed() < 50.f;
+	int32 Gear = GearLever;
+	if (!bManualGears)
+	{
+		if (Grip > 0.f && Move.GetCurrentGear() > 0)
+		{
+			AutoGearBeforeClutch = Move.GetCurrentGear();
+		}
+		Gear = bAutoReverse ? -1 : AutoGearBeforeClutch;
+	}
+	const bool bEngaged = Grip > 0.f && Gear != 0;
+	Move.SetUseAutomaticGears(!bManualGears && bEngaged);
+	if (bManualGears || !bEngaged || Move.GetTargetGear() == 0 || (Move.GetTargetGear() < 0) != (Gear < 0))
+	{
+		Move.SetTargetGear(bEngaged ? Gear : 0, true);
+	}
+
+	const float Speed = FMath::Abs(Move.GetForwardSpeed());
+	const float Brake = bParkingBrake ? 1.f : bAutoReverse ? 0.f : FMath::Clamp(-Drive, 0.f, 1.f);
+	float Throttle = FMath::Clamp(bAutoReverse ? -Drive : Drive, 0.f, 1.f);
+	if (bEngaged)
+	{
+		if (Brake > 0.f)
+		{
+			Throttle = 0.f;
+		}
+		else if (bManualGears && Throttle < 0.05f && !Move.Wheels.IsEmpty() && Move.Wheels[0])
+		{
+			// In gear with the foot off the pedal, the idling engine walks the tank.
+			const FVehicleTransmissionConfig& Box = Move.TransmissionSetup;
+			const float Ratio = Gear < 0 ? Box.ReverseGearRatios[0] : Box.ForwardGearRatios[FMath::Min(Gear, Box.ForwardGearRatios.Num()) - 1];
+			const float IdleSpeed = Move.EngineSetup.EngineIdleRPM / 60.f * UE_TWO_PI * Move.Wheels[0]->WheelRadius / (Ratio * Box.FinalRatio);
+			Throttle = FMath::Clamp((IdleSpeed - Speed) / 30.f, 0.f, 1.f);
+		}
+		Throttle *= Grip * ThrottleCap;
+	}
+	Move.SetThrottleInput(Throttle);
+
+	// Never exactly zero: Chaos then holds a stopped tank by itself, and it should roll in neutral.
+	const float Rolling = FMath::Max(ATSTankControllerBase::GetIdleBrakeInput(Move), 0.001f);
+	Move.SetBrakeInput(Brake > 0.f ? FMath::Lerp(Rolling, 1.f, Brake) : (bEngaged && Throttle > 0.f ? 0.f : Rolling));
+	return true;
+}
+
+void UTSDriverControlsComponent::MovePart(FName PartName, float Alpha, float DeltaTime)
+{
+	FPart* Part = Parts.Find(PartName);
+	USceneComponent* Scene = Part ? Part->Component.Get() : nullptr;
+	if (!Scene)
+	{
+		return;
+	}
+	const float Next = Part->Shown < 0.f ? Alpha : FMath::FInterpTo(Part->Shown, Alpha, DeltaTime, 14.f);
+	if (FMath::IsNearlyEqual(Next, Part->Shown, 1.e-4f))
+	{
+		return;
+	}
+	Part->Shown = Next;
+	FTransform Pose;
+	Pose.Blend(Part->Rest, Part->Worked, Next);
+	Scene->SetRelativeTransform(Pose);
+}
+
+void UTSDriverControlsComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+
+	const ATSTankControllerBase* Tank = Cast<ATSTankControllerBase>(GetOwner());
+	if (!Tank)
+	{
+		return;
+	}
+
+	if (Tank->HasAuthority() && (RepClutch != 0 || bHorn || RepHandThrottle != 0))
+	{
+		// The driver left the seat, or the game, with a foot or a finger still down. The real hand throttle would stay
+		// where it is; here the tank must not drive off empty.
+		const UTSTankCrewComponent* Crew = Tank->FindComponentByClass<UTSTankCrewComponent>();
+		if (Crew && !Crew->IsRoleOccupied(ETSCrewRole::Driver))
+		{
+			ApplyControl(ETSDriverControl::Clutch, 0.f);
+			ApplyControl(ETSDriverControl::Horn, 0.f);
+			ApplyControl(ETSDriverControl::HandThrottle, -1.f);
+		}
+	}
+
+	UpdateTurnLamps();
+	UpdateDomeLight();
+	if (USceneComponent* Drum = GyroDrum.Get())
+	{
+		// The drum keeps its direction while the hull turns round it.
+		const float Turn = FMath::Fmod(Tank->GetActorRotation().Yaw + GyroSetMils * 360.f / MilsPerTurn, 360.f);
+		Drum->SetRelativeRotation(GyroRest * FQuat(FVector::UpVector, FMath::DegreesToRadians(-Turn)));
+	}
+
+	if (Parts.IsEmpty())
+	{
+		return;
+	}
+
+	const int32 EngineGear = Tank->GetEngineGear();
+	if (EngineGear != 0 || Tank->GetVelocity().SizeSquared() < 2500.f)
+	{
+		ShownAutoGear = EngineGear;	// neutral in the middle of a change is not worth a trip of the lever
+	}
+
+	// With automatic gears "backwards" is the brake input, but the driver's foot is on the fuel pedal.
+	const bool bAutoReverse = !bManualGears && EngineGear < 0;
+	const float Fuel = bAutoReverse ? Tank->GetInteriorBrakeAlpha() : Tank->GetInteriorThrottleAlpha();
+	const float Brake = bParkingBrake ? 1.f : bAutoReverse ? 0.f : Tank->GetInteriorBrakeAlpha();
+
+	MovePart(PartClutch, GetClutch(), DeltaTime);
+	MovePart(PartBrake, Brake, DeltaTime);
+	MovePart(PartFuel, Fuel, DeltaTime);
+	MovePart(PartGearLever, ((bManualGears ? GearLever : ShownAutoGear) + 1) / SelectorSteps, DeltaTime);
+	MovePart(PartBrakeLatch, bParkingBrake ? 1.f : 0.f, DeltaTime);
+	MovePart(PartHorn, bHorn ? 1.f : 0.f, DeltaTime);
+	MovePart(PartTurnSwitch, (TurnSignal + 1) * 0.5f, DeltaTime);
+	MovePart(PartHandThrottle, GetHandThrottle(), DeltaTime);
+	MovePart(PartDomeSwitch, bDomeLight ? 1.f : 0.f, DeltaTime);
+}
+
+void UTSDriverControlsComponent::UpdateTurnLamps()
+{
+	bool bLit = false;
+	if (TurnSignal != 0)
+	{
+		// One clock for everybody, so all lamps on all machines blink together.
+		const AGameStateBase* GameState = GetWorld()->GetGameState();
+		const double Now = GameState ? GameState->GetServerWorldTimeSeconds() : GetWorld()->GetTimeSeconds();
+		bLit = FMath::Frac(Now * TurnSignalHz) < 0.5;
+	}
+	const uint8 Wanted = !bLit ? 0 : TurnSignal < 0 ? 1 : 2;
+	if (Wanted == ShownTurnLamps)
+	{
+		return;
+	}
+	ShownTurnLamps = Wanted;
+	for (const TPair<TWeakObjectPtr<UPrimitiveComponent>, int32>& Lamp : TurnLamps)
+	{
+		if (UPrimitiveComponent* Primitive = Lamp.Key.Get())
+		{
+			Primitive->SetCustomPrimitiveDataFloat(0, bLit && (Lamp.Value == 0 || Lamp.Value == TurnSignal) ? 1.f : 0.f);
+		}
+	}
+}
+
+void UTSDriverControlsComponent::UpdateDomeLight()
+{
+	if (ShownDomeLight == (bDomeLight ? 1 : 0))
+	{
+		return;
+	}
+	ShownDomeLight = bDomeLight ? 1 : 0;
+	for (const TWeakObjectPtr<UPrimitiveComponent>& Lamp : DomeLamps)
+	{
+		if (Lamp.IsValid())
+		{
+			Lamp->SetCustomPrimitiveDataFloat(0, bDomeLight ? 1.f : 0.f);
+		}
+	}
+	if (DomeLight.IsValid())
+	{
+		// Not SetVisibility: the crew-only rule for the interior owns that.
+		DomeLight->SetIntensity(bDomeLight ? DomeIntensity : 0.f);
+	}
+}
+
+void UTSDriverControlsComponent::OnRep_Horn()
+{
+	UE_LOG(LogTankSim, Verbose, TEXT("[DriverControls] %s: horn %s"), *GetNameSafe(GetOwner()), bHorn ? TEXT("on") : TEXT("off"));
+	if (!HornSound || !GetWorld() || GetWorld()->GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+	if (bHorn)
+	{
+		if (!HornAudio)
+		{
+			TInlineComponentArray<USceneComponent*> Scenes(GetOwner());
+			USceneComponent* const* Emitter = Scenes.FindByPredicate([this](const USceneComponent* Scene) { return Scene->GetFName() == HornEmitterName; });
+			HornAudio = UGameplayStatics::SpawnSoundAttached(HornSound, Emitter ? *Emitter : GetOwner()->GetRootComponent(), NAME_None,
+				FVector::ZeroVector, EAttachLocation::KeepRelativeOffset, true, 1.f, 1.f, 0.f, nullptr, nullptr, false);
+		}
+		if (HornAudio)
+		{
+			HornAudio->Play();
+		}
+	}
+	else if (HornAudio)
+	{
+		HornAudio->FadeOut(0.05f, 0.f);
+	}
+}

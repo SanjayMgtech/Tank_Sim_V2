@@ -1,5 +1,6 @@
 #include "Tank/TSTankWaterComponent.h"
 
+#include "Misc/App.h"
 #include "Components/PrimitiveComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
@@ -69,7 +70,8 @@ void UTSTankWaterComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 	SetInWater(Hits.Num() > 0);
 
 	SplashCooldown -= DeltaTime;
-	if (Hits.Num() == 0 || !SplashFunction || SplashCooldown > 0.f)
+	// UIWS uses the spawned effect without a null check, and nothing spawns under -nullrhi.
+	if (Hits.Num() == 0 || !SplashFunction || SplashCooldown > 0.f || !FApp::CanEverRender())
 	{
 		return;
 	}

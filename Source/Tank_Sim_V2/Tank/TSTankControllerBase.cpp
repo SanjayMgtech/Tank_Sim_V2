@@ -1,5 +1,9 @@
 #include "Tank/TSTankControllerBase.h"
 #include "Tank/TSTankControlComponent.h"
+#include "Tank/TSDriverControlsComponent.h"
+#include "Tank/TSTankAIComponent.h"
+#include "Tank/TSTankWaterComponent.h"
+#include "HAL/IConsoleManager.h"
 
 #include "ChaosVehicleMovementComponent.h"
 #include "ChaosWheeledVehicleMovementComponent.h"
@@ -85,6 +89,7 @@ void ATSTankControllerBase::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
 
 	// Wreck state, so a client that joins after a kill still sees the wreck (see MarkWrecked).
 	DOREPLIFETIME(ATSTankControllerBase, bWrecked);
+	DOREPLIFETIME(ATSTankControllerBase, RepInteriorLamps);
 }
 
 void ATSTankControllerBase::MarkWrecked()
@@ -370,6 +375,7 @@ void ATSTankControllerBase::BeginPlay()
 	AttachTurretCrewSeats();
 	SyncInteriorMeshTickToPawn();
 	InitialiseCrewViewCaptures();
+	FindInteriorLamps();
 
 	// Crew-only interior: decided per machine, so every machine runs it (a dedicated server has no
 	// local player and simply hides the interior). Polled, because the local player's assigned tank
@@ -401,6 +407,7 @@ void ATSTankControllerBase::Tick(float InDeltaSeconds)
 	// view renders should show this frame's state, not last frame's.
 	UpdateInteriorControlState(InDeltaSeconds);
 	UpdateInteriorGauges(InDeltaSeconds);
+	UpdateInteriorLamps();
 
 	UpdateCrewViewCapture(InDeltaSeconds);
 
@@ -611,7 +618,22 @@ void ATSTankControllerBase::HideOwnTankFromCapture(ETSCrewRole InCrewRole, UScen
 	// Per actor INSTANCE: hiding by mesh would hide every other tank using the same mesh too.
 	TArray<AActor*> OwnActors;
 	GetAttachedActors(OwnActors, /*bResetArray*/ true, /*bRecursivelyIncludeAttachedActors*/ true);
-	OwnActors.Add(this);
+	if (InCrewRole == ETSCrewRole::Driver && bDriverViewShowsOwnHull && CrewOnlyInteriorComponents.Num() > 0)
+	{
+		// Own hull and gun stay in the picture; only the interior goes.
+		TInlineComponentArray<UPrimitiveComponent*> OwnPrimitives(this);
+		for (UPrimitiveComponent* Prim : OwnPrimitives)
+		{
+			if (IsInteriorComponent(Prim, CrewOnlyInteriorComponents))
+			{
+				Capture->HideComponent(Prim);
+			}
+		}
+	}
+	else
+	{
+		OwnActors.Add(this);
+	}
 
 	for (AActor* OwnActor : OwnActors)
 	{
@@ -1284,7 +1306,9 @@ void ATSTankControllerBase::UpdateInteriorGauges(float DeltaTime)
 		const bool bEngineRuns = Move && !bWrecked;
 		RepEngineRPMTens = bEngineRuns
 			? static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(Move->GetEngineRotationSpeed() / 10.f), 0, 255)) : 0;
-		RepEngineGear = bEngineRuns ? static_cast<int8>(FMath::Clamp(Move->GetCurrentGear(), -127, 127)) : 0;
+		const UTSDriverControlsComponent* Controls = GetDriverControls();
+		const int32 Gear = !bEngineRuns ? 0 : Controls && Controls->IsManualGears() ? Controls->GetSelectedGear() : Move->GetCurrentGear();
+		RepEngineGear = static_cast<int8>(FMath::Clamp(Gear, -127, 127));
 	}
 
 	const bool bFirst = DisplayGaugeAngles.Num() != InteriorGauges.Num();
@@ -1296,6 +1320,133 @@ void ATSTankControllerBase::UpdateInteriorGauges(float DeltaTime)
 		// Plain FInterpTo on purpose: the needle must travel along the scale, never the short way round.
 		DisplayGaugeAngles[Index] = (bFirst || InteriorGaugeInterpSpeed <= 0.f)
 			? Target : FMath::FInterpTo(DisplayGaugeAngles[Index], Target, DeltaTime, InteriorGaugeInterpSpeed);
+	}
+}
+
+static TAutoConsoleVariable<bool> CVarInteriorLampTest(TEXT("TSInteriorLampTest"), false,
+	TEXT("Light every interior warning lamp, on this machine only."));
+
+uint16 ATSTankControllerBase::ComputeInteriorLamps(const FTSInteriorLampInputs& In)
+{
+	constexpr float StoppedSpeedCm = 50.f;
+	constexpr float MaxPitchDeg = 30.f;	// commonly quoted T-72 limits: 30 deg up, 25 deg sideways
+	constexpr float MaxRollDeg = 25.f;
+
+	const bool bEngine = !In.bWrecked && In.EngineRPM > 0.f;
+	const bool bStopped = FMath::Abs(In.ForwardSpeedCm) < StoppedSpeedCm;
+
+	uint16 Mask = 0;
+	const auto Set = [&Mask](ETSInteriorLamp Lamp, bool bOn) { Mask |= bOn ? (1 << static_cast<uint8>(Lamp)) : 0; };
+	Set(ETSInteriorLamp::Engine, bEngine);
+	Set(ETSInteriorLamp::Neutral, bEngine && (In.bManualGears ? In.Gear == 0 : bStopped && FMath::Abs(In.Throttle) < 0.01f));
+	Set(ETSInteriorLamp::Reverse, bEngine && In.Gear < 0);
+	const bool bBraking = In.bManualGears ? In.Throttle < -0.01f : FMath::Abs(In.Throttle) > 0.01f && In.Throttle * In.ForwardSpeedCm < 0.f;
+	Set(ETSInteriorLamp::Brake, In.bParkingBrake || (!bStopped && bBraking));
+	Set(ETSInteriorLamp::GearLock, bEngine && In.bGearLocked);
+	Set(ETSInteriorLamp::Lights, In.bHeadlights);
+	Set(ETSInteriorLamp::HighRpm, bEngine && In.MaxRPM > 0.f && In.EngineRPM >= In.MaxRPM * 0.97f);
+	Set(ETSInteriorLamp::Gun, FMath::Abs(FRotator::NormalizeAxis(In.TurretYawDeg)) > In.GunWarningYawDeg);
+	Set(ETSInteriorLamp::Tilt, FMath::Abs(In.PitchDeg) > MaxPitchDeg || FMath::Abs(In.RollDeg) > MaxRollDeg);
+	Set(ETSInteriorLamp::Water, In.bInWater);
+	Set(ETSInteriorLamp::Damage, In.bWrecked || In.Health < 0.5f);
+	return Mask;
+}
+
+void ATSTankControllerBase::FindInteriorLamps()
+{
+	const UEnum* LampEnum = StaticEnum<ETSInteriorLamp>();
+	TInlineComponentArray<UPrimitiveComponent*> Primitives(this);
+	for (UPrimitiveComponent* Prim : Primitives)
+	{
+		FString LampName = Prim->GetName();
+		if (!LampName.RemoveFromStart(TEXT("Lamp_")))
+		{
+			continue;
+		}
+		while (!LampName.IsEmpty() && FChar::IsDigit(LampName[LampName.Len() - 1]))
+		{
+			LampName.LeftChopInline(1);
+		}
+		const int64 Value = LampEnum->GetValueByNameString(LampName);
+		if (Value == INDEX_NONE)
+		{
+			UE_LOG(LogTankSim, Warning, TEXT("[Interior] %s: no warning lamp is called '%s' (see ETSInteriorLamp)."), *GetName(), *LampName);
+			continue;
+		}
+		InteriorLamps.Add(Prim, static_cast<ETSInteriorLamp>(Value));
+	}
+}
+
+void ATSTankControllerBase::UpdateInteriorLamps()
+{
+	if (InteriorLamps.IsEmpty())
+	{
+		return;
+	}
+
+	if (HasAuthority())
+	{
+		FTSInteriorLampInputs In;
+		if (const UChaosWheeledVehicleMovementComponent* Move = Cast<UChaosWheeledVehicleMovementComponent>(GetVehicleMovementComponent()))
+		{
+			In.EngineRPM = Move->GetEngineRotationSpeed();
+			In.MaxRPM = Move->EngineSetup.MaxRPM;
+			In.Gear = Move->GetCurrentGear();
+			In.ForwardSpeedCm = Move->GetForwardSpeed();
+		}
+		if (const UTSTankControlComponent* DriveControl = FindComponentByClass<UTSTankControlComponent>())
+		{
+			In.Throttle = DriveControl->GetCurrentDriveInput().X;
+		}
+		if (const UTSDriverControlsComponent* Controls = GetDriverControls())
+		{
+			In.bManualGears = Controls->IsManualGears();
+			In.Gear = In.bManualGears ? Controls->GetSelectedGear() : In.Gear;
+			In.bParkingBrake = Controls->IsParkingBrakeOn();
+			In.bGearLocked = Controls->IsGearLocked();
+		}
+		if (const UTSTankWaterComponent* Water = FindComponentByClass<UTSTankWaterComponent>())
+		{
+			In.bInWater = Water->IsInWater();
+		}
+		if (const ULightComponent* Headlight = FindObjectFast<ULightComponent>(this, TEXT("Light_R")))
+		{
+			In.bHeadlights = Headlight->IsVisible() && Headlight->Intensity > 0.f;
+		}
+		const FRotator Hull = GetActorRotation();
+		In.PitchDeg = Hull.Pitch;
+		In.RollDeg = Hull.Roll;
+		In.TurretYawDeg = TurretsRot.Num() > 0 ? TurretsRot[0].Yaw : 0.f;
+		In.GunWarningYawDeg = GunWarningYawDeg;
+		In.Health = UTSTankAIComponent::GetHealthFraction(this);
+		In.bWrecked = bWrecked;
+		RepInteriorLamps = ComputeInteriorLamps(In);
+	}
+
+	const int32 Wanted = CVarInteriorLampTest.GetValueOnGameThread() ? MAX_uint16 : RepInteriorLamps;
+	if (Wanted == ShownInteriorLamps)
+	{
+		return;
+	}
+	ShownInteriorLamps = Wanted;
+	if (UE_LOG_ACTIVE(LogTankSim, Verbose))
+	{
+		FString Lit;
+		for (const TPair<TObjectPtr<UPrimitiveComponent>, ETSInteriorLamp>& Lamp : InteriorLamps)
+		{
+			if ((Wanted & (1 << static_cast<uint8>(Lamp.Value))) != 0)
+			{
+				Lit += TEXT(" ") + StaticEnum<ETSInteriorLamp>()->GetNameStringByValue(static_cast<int64>(Lamp.Value));
+			}
+		}
+		UE_LOG(LogTankSim, Verbose, TEXT("[Interior] %s lamps:%s"), *GetName(), *Lit);
+	}
+	for (const TPair<TObjectPtr<UPrimitiveComponent>, ETSInteriorLamp>& Lamp : InteriorLamps)
+	{
+		if (Lamp.Key)
+		{
+			Lamp.Key->SetCustomPrimitiveDataFloat(0, (Wanted & (1 << static_cast<uint8>(Lamp.Value))) != 0 ? 1.f : 0.f);
+		}
 	}
 }
 
@@ -1488,8 +1639,20 @@ float ATSTankControllerBase::ComputeTrackedTurnRadius(float GaugeCm, float Outer
 	return FullLock / FMath::Clamp(Steer, 0.05f, 1.f);
 }
 
+UTSDriverControlsComponent* ATSTankControllerBase::GetDriverControls() const
+{
+	return FindComponentByClass<UTSDriverControlsComponent>();
+}
+
+float ATSTankControllerBase::GetIdleBrakeInput(const UChaosVehicleMovementComponent& Move)
+{
+	static const FFloatProperty* Property = FindFProperty<FFloatProperty>(UChaosVehicleMovementComponent::StaticClass(), TEXT("IdleBrakeInput"));
+	return Property ? Property->GetPropertyValue_InContainer(&Move) : 0.f;
+}
+
 void ATSTankControllerBase::UpdateTrackedSteering(float DeltaTime)
 {
+	TrackedThrottleCap = 1.f;
 	if (!bTrackedSteering || !HasAuthority() || IsWrecked())
 	{
 		return;
@@ -1503,6 +1666,8 @@ void ATSTankControllerBase::UpdateTrackedSteering(float DeltaTime)
 		return;
 	}
 
+	const UTSDriverControlsComponent* Controls = GetDriverControls();
+	const bool bDriverHasGearbox = Controls && Controls->OwnsGearbox();
 	const FVector2D Drive = DriveControl->GetCurrentDriveInput();
 	const float Steer = FMath::Abs(Drive.Y);
 	if (Steer < 0.05f)
@@ -1512,7 +1677,10 @@ void ATSTankControllerBase::UpdateTrackedSteering(float DeltaTime)
 			bTrackedTurnActive = false;
 			TrackedYawIntegral = 0.f;
 			Move->SetYawInput(0.f);
-			Move->SetUseAutomaticGears(true);
+			if (!bDriverHasGearbox)
+			{
+				Move->SetUseAutomaticGears(true);
+			}
 		}
 		return;
 	}
@@ -1531,7 +1699,10 @@ void ATSTankControllerBase::UpdateTrackedSteering(float DeltaTime)
 	// Changing down is left to the automatic gearbox: SetTargetGear(Gear - 1) in manual mode was measured to do
 	// nothing (cause not found). The revs are too low for it to change up here.
 	const bool bLabouring = Gear > 1 && FMath::Abs(Speed) < SpeedAtRpm(Gearbox.ChangeDownRPM * 1.05f, Gearbox.ForwardGearRatios[Gear - 1]);
-	Move->SetUseAutomaticGears(!bHoldGear || bLabouring);
+	if (!bDriverHasGearbox)
+	{
+		Move->SetUseAutomaticGears(!bHoldGear || bLabouring);
+	}
 
 	const bool bReverse = Gear < 0;
 	const float OuterRatio = bReverse ? Gearbox.ReverseGearRatios[0] : Gearbox.ForwardGearRatios[FMath::Max(Gear, 1) - 1];
@@ -1541,6 +1712,7 @@ void ATSTankControllerBase::UpdateTrackedSteering(float DeltaTime)
 	// The outer track keeps the engine's speed, so the middle of the hull is slower than that.
 	const float CentreShare = TurnRadius / (TurnRadius + TrackGaugeCm * 0.5f);
 	const float TopSpeed = SpeedAtRpm(Move->EngineSetup.MaxRPM, OuterRatio) * CentreShare;
+	TrackedThrottleCap = bHoldGear ? FMath::Clamp((TopSpeed - FMath::Abs(Speed)) / 30.f, 0.f, 1.f) : 1.f;
 	if (Drive.X > 0.05f)
 	{
 		// TurningControl zeroes the throttle, so it has to be put back in both cases.
@@ -1572,11 +1744,11 @@ void ATSTankControllerBase::UpdateTrackedSteering(float DeltaTime)
 
 void ATSTankControllerBase::UpdateGradualBrake()
 {
-	if (!bGradualBrake || !HasAuthority())
+	if (!HasAuthority())
 	{
 		return;
 	}
-	UChaosVehicleMovementComponent* Move = GetVehicleMovementComponent();
+	UChaosWheeledVehicleMovementComponent* Move = Cast<UChaosWheeledVehicleMovementComponent>(GetVehicleMovementComponent());
 	const UTSTankControlComponent* DriveControl = FindComponentByClass<UTSTankControlComponent>();
 	if (!Move || !DriveControl)
 	{
@@ -1584,6 +1756,17 @@ void ATSTankControllerBase::UpdateGradualBrake()
 	}
 
 	const float Pedal = DriveControl->GetCurrentDriveInput().X;
+	UTSDriverControlsComponent* Controls = GetDriverControls();
+	if (Controls && Controls->ApplyToVehicle(*this, *Move, Pedal, TrackedThrottleCap))
+	{
+		bGradualBrakeActive = false;
+		return;
+	}
+	if (!bGradualBrake)
+	{
+		return;
+	}
+
 	const float Speed = Move->GetForwardSpeed();
 	constexpr float StoppedSpeedCm = 50.f;
 	const bool bBraking = !IsWrecked() && FMath::Abs(Pedal) > 0.01f && FMath::Abs(Speed) > StoppedSpeedCm && Pedal * Speed < 0.f;
@@ -1593,10 +1776,7 @@ void ATSTankControllerBase::UpdateGradualBrake()
 		// With bReverseAsBrake on, Chaos turns any brake input into full brake and selects reverse while still rolling.
 		Move->bReverseAsBrake = false;
 		Move->SetThrottleInput(0.f);
-		// IdleBrakeInput is protected in Chaos.
-		static const FFloatProperty* IdleBrakeProperty = FindFProperty<FFloatProperty>(UChaosVehicleMovementComponent::StaticClass(), TEXT("IdleBrakeInput"));
-		const float IdleBrake = IdleBrakeProperty ? IdleBrakeProperty->GetPropertyValue_InContainer(Move) : 0.f;
-		Move->SetBrakeInput(FMath::Lerp(IdleBrake, 1.f, FMath::Abs(Pedal)));
+		Move->SetBrakeInput(FMath::Lerp(GetIdleBrakeInput(*Move), 1.f, FMath::Abs(Pedal)));
 	}
 	else if (bGradualBrakeActive)
 	{

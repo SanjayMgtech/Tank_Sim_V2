@@ -28,6 +28,7 @@
 #include "Player/TSVRModeLibrary.h"
 #include "UI/TSUISubsystem.h"
 #include "Engine/GameInstance.h"
+#include "Tank/TSDriverControlsComponent.h"
 #include "Tank/TSTankControllerBase.h"
 #include "Tank/TSTankWeaponComponent.h"
 #include "Tank_Sim_V2.h"
@@ -600,6 +601,27 @@ void ATSCrewPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputComponen
 		EIC->BindAction(IA_DrivePedalBrake, ETriggerEvent::Completed, this, &ATSCrewPawn::Input_PedalBrakeReleased);
 		EIC->BindAction(IA_DrivePedalBrake, ETriggerEvent::Canceled, this, &ATSCrewPawn::Input_PedalBrakeReleased);
 	}
+	if (IA_DriverClutch)
+	{
+		EIC->BindAction(IA_DriverClutch, ETriggerEvent::Triggered, this, &ATSCrewPawn::Input_DriverClutch);
+		EIC->BindAction(IA_DriverClutch, ETriggerEvent::Completed, this, &ATSCrewPawn::Input_DriverClutchReleased);
+		EIC->BindAction(IA_DriverClutch, ETriggerEvent::Canceled, this, &ATSCrewPawn::Input_DriverClutchReleased);
+	}
+	if (IA_DriverHorn)
+	{
+		EIC->BindAction(IA_DriverHorn, ETriggerEvent::Started, this, &ATSCrewPawn::Input_DriverHorn);
+		EIC->BindAction(IA_DriverHorn, ETriggerEvent::Completed, this, &ATSCrewPawn::Input_DriverHornReleased);
+		EIC->BindAction(IA_DriverHorn, ETriggerEvent::Canceled, this, &ATSCrewPawn::Input_DriverHornReleased);
+	}
+	if (IA_DriverTurnLeft) EIC->BindAction(IA_DriverTurnLeft, ETriggerEvent::Started, this, &ATSCrewPawn::SendDriverControl, ETSDriverControl::TurnSignal, -1.f);
+	if (IA_DriverTurnRight) EIC->BindAction(IA_DriverTurnRight, ETriggerEvent::Started, this, &ATSCrewPawn::SendDriverControl, ETSDriverControl::TurnSignal, 1.f);
+	if (IA_DriverDomeLight) EIC->BindAction(IA_DriverDomeLight, ETriggerEvent::Started, this, &ATSCrewPawn::SendDriverControl, ETSDriverControl::DomeLight, 1.f);
+	if (IA_DriverHandThrottle) EIC->BindAction(IA_DriverHandThrottle, ETriggerEvent::Triggered, this, &ATSCrewPawn::Input_DriverHandThrottle);
+	if (IA_DriverGyroSet) EIC->BindAction(IA_DriverGyroSet, ETriggerEvent::Triggered, this, &ATSCrewPawn::Input_DriverGyroSet);
+	if (IA_DriverGearUp) EIC->BindAction(IA_DriverGearUp, ETriggerEvent::Started, this, &ATSCrewPawn::SendDriverControl, ETSDriverControl::GearUp, 1.f);
+	if (IA_DriverGearDown) EIC->BindAction(IA_DriverGearDown, ETriggerEvent::Started, this, &ATSCrewPawn::SendDriverControl, ETSDriverControl::GearDown, 1.f);
+	if (IA_DriverManualGears) EIC->BindAction(IA_DriverManualGears, ETriggerEvent::Started, this, &ATSCrewPawn::SendDriverControl, ETSDriverControl::ManualGears, 1.f);
+	if (IA_DriverParkingBrake) EIC->BindAction(IA_DriverParkingBrake, ETriggerEvent::Started, this, &ATSCrewPawn::SendDriverControl, ETSDriverControl::ParkingBrake, 1.f);
 	if (IA_LeverGripLeft)
 	{
 		EIC->BindAction(IA_LeverGripLeft, ETriggerEvent::Started, this, &ATSCrewPawn::Input_LeverGripLeftPressed);
@@ -1038,13 +1060,14 @@ void ATSCrewPawn::Input_PedalBrakeReleased(const FInputActionValue& Value)
 void ATSCrewPawn::Input_LeverGripLeftPressed(const FInputActionValue& Value)
 {
 	bLeftGripDown = true;
-	const bool bGrabbed = TryGrabLever(true);
+	const bool bGrabbed = TryGrabDriverControl(true) || TryGrabLever(true);
 	SetHandGrasp(true, (bGrabbed || !IsLocalManualDriver()) ? 1.f : LeverMissGraspAlpha);
 }
 
 void ATSCrewPawn::Input_LeverGripLeftReleased(const FInputActionValue& Value)
 {
 	bLeftGripDown = false;
+	ReleaseDriverControl(true);
 	ReleaseLever(true);
 	SetHandGrasp(true, 0.f);
 }
@@ -1052,15 +1075,241 @@ void ATSCrewPawn::Input_LeverGripLeftReleased(const FInputActionValue& Value)
 void ATSCrewPawn::Input_LeverGripRightPressed(const FInputActionValue& Value)
 {
 	bRightGripDown = true;
-	const bool bGrabbed = TryGrabLever(false);
+	const bool bGrabbed = TryGrabDriverControl(false) || TryGrabLever(false);
 	SetHandGrasp(false, (bGrabbed || !IsLocalManualDriver()) ? 1.f : LeverMissGraspAlpha);
 }
 
 void ATSCrewPawn::Input_LeverGripRightReleased(const FInputActionValue& Value)
 {
 	bRightGripDown = false;
+	ReleaseDriverControl(false);
 	ReleaseLever(false);
 	SetHandGrasp(false, 0.f);
+}
+
+UTSDriverControlsComponent* ATSCrewPawn::GetDriverControls() const
+{
+	const ATSTankPlayerController* PC = GetTankController();
+	const ATSTankPlayerState* PS = PC && PC->IsLocalController() ? PC->GetPlayerState<ATSTankPlayerState>() : nullptr;
+	const ATSTankControllerBase* Tank = PS && PS->GetCrewRole() == ETSCrewRole::Driver ? GetAssignedTankController() : nullptr;
+	return Tank ? Tank->GetDriverControls() : nullptr;
+}
+
+bool ATSCrewPawn::IsLocalDriverInVR() const
+{
+	return bCrewPawnActive && GetSupportedPlayMode() == ETSPlayMode::VR && GetDriverControls() != nullptr;
+}
+
+void ATSCrewPawn::SendDriverControl(ETSDriverControl Control, float Value)
+{
+	if (GetDriverControls())
+	{
+		GetTankController()->ServerDriverControl(Control, Value);
+	}
+}
+
+void ATSCrewPawn::SendDriverControlSteps(ETSDriverControl Control, float Direction, float Step, float FastStep)
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Now < NextControlStepTime || FMath::IsNearlyZero(Direction))
+	{
+		return;
+	}
+	if (Now - NextControlStepTime > 0.15)
+	{
+		ControlHeldSince = Now;	// a new press
+	}
+	NextControlStepTime = Now + 0.1;
+	SendDriverControl(Control, FMath::Sign(Direction) * (Now - ControlHeldSince > 1.0 ? FastStep : Step));
+}
+
+void ATSCrewPawn::Input_DriverHandThrottle(const FInputActionValue& Value)
+{
+	SendDriverControlSteps(ETSDriverControl::HandThrottle, Value.Get<float>(), 0.05f, 0.05f);
+}
+
+void ATSCrewPawn::Input_DriverGyroSet(const FInputActionValue& Value)
+{
+	// One small mark of the scale at a time.
+	SendDriverControlSteps(ETSDriverControl::GyroSet, Value.Get<float>(), 20.f, 100.f);
+}
+
+void ATSCrewPawn::SendClutch(float Value)
+{
+	// In steps: the RPC is reliable and a pedal moves every frame.
+	const float Stepped = FMath::RoundToFloat(FMath::Clamp(Value, 0.f, 1.f) * 20.f) / 20.f;
+	if (Stepped != SentClutch)
+	{
+		SentClutch = Stepped;
+		SendDriverControl(ETSDriverControl::Clutch, Stepped);
+	}
+}
+
+void ATSCrewPawn::SendHorn(bool bPressed)
+{
+	if (bPressed != bSentHorn)
+	{
+		bSentHorn = bPressed;
+		SendDriverControl(ETSDriverControl::Horn, bPressed ? 1.f : 0.f);
+	}
+}
+
+void ATSCrewPawn::Input_DriverClutch(const FInputActionValue& Value) { SendClutch(Value.Get<float>()); }
+void ATSCrewPawn::Input_DriverClutchReleased(const FInputActionValue& Value) { SendClutch(0.f); }
+void ATSCrewPawn::Input_DriverHorn(const FInputActionValue& Value) { SendHorn(true); }
+void ATSCrewPawn::Input_DriverHornReleased(const FInputActionValue& Value) { SendHorn(false); }
+
+bool ATSCrewPawn::TryGrabDriverControl(bool bLeft)
+{
+	const UMotionControllerComponent* Hand = bLeft ? LeftHand.Get() : RightHand.Get();
+	const UTSDriverControlsComponent* Controls = IsLocalDriverInVR() ? GetDriverControls() : nullptr;
+	if (!Controls || !Hand)
+	{
+		return false;
+	}
+
+	const FVector HandLocation = Hand->GetComponentLocation();
+	const auto Reach = [&](FName PartName)
+	{
+		FVector Grab;
+		return Controls->GetPartGrabLocation(PartName, Grab) ? FVector::Dist(HandLocation, Grab) : MAX_flt;
+	};
+	FName Part;
+	double Nearest = MAX_flt;
+	for (const FName& Candidate : { UTSDriverControlsComponent::PartGearLever, UTSDriverControlsComponent::PartBrakeLatch,
+		UTSDriverControlsComponent::PartTurnSwitch, UTSDriverControlsComponent::PartHandThrottle,
+		UTSDriverControlsComponent::PartDomeSwitch, UTSDriverControlsComponent::PartGyroKnob })
+	{
+		const double Distance = Reach(Candidate);
+		if (Distance < Nearest)
+		{
+			Nearest = Distance;
+			Part = Candidate;
+		}
+	}
+
+	// The selector stands beside the right steering lever: the nearer handle wins.
+	FVector Lever;
+	const ATSTankControllerBase* Tank = GetAssignedTankController();
+	if (Nearest > Controls->HandReach || (IsLocalManualDriver() && Tank->GetLeverGrabLocation(bLeft, Lever) && FVector::Dist(HandLocation, Lever) < Nearest))
+	{
+		return false;
+	}
+
+	PlayLeverHaptic(bLeft, LeverGrabHapticScale);
+	if (Part == UTSDriverControlsComponent::PartBrakeLatch || Part == UTSDriverControlsComponent::PartDomeSwitch)
+	{
+		SendDriverControl(Part == UTSDriverControlsComponent::PartBrakeLatch ? ETSDriverControl::ParkingBrake : ETSDriverControl::DomeLight, 1.f);
+		return true;
+	}
+
+	GearHand = bLeft ? EGearHand::Left : EGearHand::Right;
+	HeldDriverPart = Part;
+	HeldTwistDeg = Hand->GetRelativeRotation().Roll;
+	NextHandShiftTime = 0.0;
+
+	// There is no clutch pedal under a VR player's foot, so a hand on the knob presses it.
+	if (Part == UTSDriverControlsComponent::PartGearLever && Controls->IsManualGears())
+	{
+		SendClutch(1.f);
+	}
+	return true;
+}
+
+void ATSCrewPawn::ReleaseDriverControl(bool bLeft)
+{
+	if (GearHand == (bLeft ? EGearHand::Left : EGearHand::Right))
+	{
+		GearHand = EGearHand::None;
+		SendClutch(0.f);
+	}
+}
+
+void ATSCrewPawn::UpdateDriverControlHands()
+{
+	const UTSDriverControlsComponent* Controls = GetDriverControls();
+	if (!Controls)
+	{
+		return;
+	}
+
+	if (GearHand != EGearHand::None)
+	{
+		const bool bLeft = GearHand == EGearHand::Left;
+		const UMotionControllerComponent* Hand = bLeft ? LeftHand.Get() : RightHand.Get();
+		const double Now = GetWorld()->GetTimeSeconds();
+		if (HeldDriverPart != UTSDriverControlsComponent::PartGearLever)
+		{
+			if (Hand && Now >= NextHandShiftTime)
+			{
+				if (HeldDriverPart == UTSDriverControlsComponent::PartHandThrottle)
+				{
+					const float Change = Controls->GetPartAlphaAtHand(HeldDriverPart, Hand->GetComponentLocation(), Controls->GetHandThrottle()) - Controls->GetHandThrottle();
+					if (FMath::Abs(Change) > 0.03f)
+					{
+						NextHandShiftTime = Now + 0.2;	// the setting must come back before the next change is worked out
+						SendDriverControl(ETSDriverControl::HandThrottle, Change);
+					}
+				}
+				else if (HeldDriverPart == UTSDriverControlsComponent::PartTurnSwitch)
+				{
+					const float Shown = (Controls->GetTurnSignal() + 1) * 0.5f;
+					const int32 Position = FMath::RoundToInt(Controls->GetPartAlphaAtHand(HeldDriverPart, Hand->GetComponentLocation(), Shown) * 2.f) - 1;
+					if (Position != Controls->GetTurnSignal())
+					{
+						NextHandShiftTime = Now + 0.25;
+						PlayLeverHaptic(bLeft, LeverEndStopHapticScale);
+						SendDriverControl(ETSDriverControl::TurnSignal, Position > Controls->GetTurnSignal() ? 1.f : -1.f);
+					}
+				}
+				else if (HeldDriverPart == UTSDriverControlsComponent::PartGyroKnob)
+				{
+					const float Twist = Hand->GetRelativeRotation().Roll;
+					const float Turned = FMath::FindDeltaAngleDegrees(HeldTwistDeg, Twist);
+					if (FMath::Abs(Turned) >= 1.f)
+					{
+						NextHandShiftTime = Now + 0.1;
+						HeldTwistDeg = Twist;
+						SendDriverControl(ETSDriverControl::GyroSet, Turned * 20.f);
+					}
+				}
+			}
+		}
+		else if (const int32 Wanted = Hand ? Controls->GetGearAtHand(Hand->GetComponentLocation()) : Controls->GetSelectedGear();
+			Controls->IsManualGears() && Wanted != Controls->GetSelectedGear() && Now >= NextHandShiftTime)
+		{
+			// One notch, then time for the server's answer.
+			NextHandShiftTime = Now + 0.25;
+			PlayLeverHaptic(bLeft, LeverEndStopHapticScale);
+			SendDriverControl(Wanted > Controls->GetSelectedGear() ? ETSDriverControl::GearUp : ETSDriverControl::GearDown, 1.f);
+		}
+	}
+
+	FVector Button;
+	bool bTouching = false;
+	if (Controls->GetPartGrabLocation(UTSDriverControlsComponent::PartHorn, Button))
+	{
+		for (const UTSVRHandComponent* Finger : { LeftHandInteraction.Get(), RightHandInteraction.Get() })
+		{
+			bTouching |= Finger && Finger->IsActive() && FVector::Dist(Finger->GetFingertipLocation(), Button) < (bFingerOnHorn ? 3.f : 2.f);
+		}
+	}
+	if (bTouching != bFingerOnHorn)
+	{
+		bFingerOnHorn = bTouching;
+		SendHorn(bTouching);
+	}
+}
+
+void ATSCrewPawn::ResetDriverControls()
+{
+	// The server lets go by itself when the seat is empty.
+	GearHand = EGearHand::None;
+	SendClutch(0.f);
+	SendHorn(false);
+	SentClutch = 0.f;
+	bSentHorn = false;
+	bFingerOnHorn = false;
 }
 
 bool ATSCrewPawn::TryGrabLever(bool bLeft)
@@ -1534,7 +1783,13 @@ void ATSCrewPawn::UpdateAimTickEnabled()
 		ResetManualDriving();
 	}
 
-	SetActorTickEnabled(bCrewPawnActive && (IsLocalGunner() || bManualDriver));
+	const bool bDriverHands = IsLocalDriverInVR();
+	if (!bCrewPawnActive || !GetDriverControls())
+	{
+		ResetDriverControls();
+	}
+
+	SetActorTickEnabled(bCrewPawnActive && (IsLocalGunner() || bManualDriver || bDriverHands));
 
 	// Same trigger points (assignment change, possession, parking) decide the Commander screen pointer.
 	UpdateCommanderScreenInteraction();
@@ -1636,6 +1891,10 @@ void ATSCrewPawn::Tick(float DeltaSeconds)
 	{
 		UpdateManualDriving();
 		UpdateLeverFeedback();
+	}
+	if (IsLocalDriverInVR())
+	{
+		UpdateDriverControlHands();
 	}
 
 	// Everything below is the Gunner's. Tick now also runs for a manual Driver, and UpdateGunnerAim

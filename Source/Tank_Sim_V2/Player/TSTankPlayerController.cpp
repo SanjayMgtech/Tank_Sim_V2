@@ -712,6 +712,25 @@ void ATSTankPlayerController::TSDrive(float Throttle, float Steering, float Seco
 #endif
 }
 
+void ATSTankPlayerController::TSControl(const FString& Control, float Value)
+{
+#if !UE_BUILD_SHIPPING
+	static const TMap<FString, ETSDriverControl> Names = {
+		{ TEXT("clutch"), ETSDriverControl::Clutch }, { TEXT("up"), ETSDriverControl::GearUp }, { TEXT("down"), ETSDriverControl::GearDown },
+		{ TEXT("manual"), ETSDriverControl::ManualGears }, { TEXT("park"), ETSDriverControl::ParkingBrake }, { TEXT("horn"), ETSDriverControl::Horn },
+		{ TEXT("turn"), ETSDriverControl::TurnSignal }, { TEXT("throttle"), ETSDriverControl::HandThrottle }, { TEXT("dome"), ETSDriverControl::DomeLight },
+		{ TEXT("gyro"), ETSDriverControl::GyroSet } };
+	if (const ETSDriverControl* Found = Names.Find(Control.ToLower()))
+	{
+		ServerDriverControl(*Found, Value);
+	}
+	else
+	{
+		UE_LOG(LogTankSim, Warning, TEXT("TSControl: use clutch, up, down, manual, park, horn, turn, throttle, dome or gyro."));
+	}
+#endif
+}
+
 void ATSTankPlayerController::TickTestDrive()
 {
 #if !UE_BUILD_SHIPPING
@@ -2024,6 +2043,39 @@ bool ATSTankPlayerController::ServerSetDriveInput_Validate(float Throttle, float
 {
 	return FMath::IsFinite(Throttle) && FMath::IsFinite(Steering)
 		&& FMath::Abs(Throttle) <= 1.5f && FMath::Abs(Steering) <= 1.5f;
+}
+
+void ATSTankPlayerController::ServerDriverControl_Implementation(ETSDriverControl Control, float Value)
+{
+	const APawn* Tank = GetAssignedTank();
+	UTSDriverControlsComponent* Controls = Tank ? Tank->FindComponentByClass<UTSDriverControlsComponent>() : nullptr;
+	if (!Controls)
+	{
+		return;
+	}
+	const ETSDriverControlResult Result = Controls->TryControl(GetTankPlayerState(), Control, Value);
+	if (Result != ETSDriverControlResult::Done)
+	{
+		ClientDriverControlRefused(Result);
+	}
+}
+
+bool ATSTankPlayerController::ServerDriverControl_Validate(ETSDriverControl Control, float Value)
+{
+	return Control <= ETSDriverControl::GyroSet && FMath::IsFinite(Value);
+}
+
+void ATSTankPlayerController::ClientDriverControlRefused_Implementation(ETSDriverControlResult Reason)
+{
+	const TCHAR* Text = Reason == ETSDriverControlResult::NeedsManual ? TEXT("AUTOMATIC GEARS ARE ON")
+		: Reason == ETSDriverControlResult::NeedsClutch ? TEXT("PRESS THE CLUTCH TO CHANGE GEAR")
+		: Reason == ETSDriverControlResult::TooFast ? TEXT("GEAR LOCKED: ENGINE TOO FAST")
+		: Reason == ETSDriverControlResult::EndOfTravel ? TEXT("NO FURTHER GEAR") : TEXT("NOT THE DRIVER");
+	UE_LOG(LogTankSim, Log, TEXT("[DriverControls] refused: %s"), Text);
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(reinterpret_cast<uint64>(this), 2.f, FColor::White, Text);
+	}
 }
 
 void ATSTankPlayerController::ServerAimTurret_Implementation(FVector_NetQuantize AimPoint)

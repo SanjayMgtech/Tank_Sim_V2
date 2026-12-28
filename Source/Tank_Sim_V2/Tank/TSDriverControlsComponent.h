@@ -1,0 +1,231 @@
+// The T-72 driver's own controls: clutch pedal, seven-speed gear selector, brake pedal latch (the T-72's parking
+// brake), horn, turn signal switch, hand throttle, dome light and gyro direction indicator. Added on the tank Blueprint; a tank without it drives as before and ignores the keys.
+//
+// Rules, from the T-72 technical description:
+//  - the selector runs reverse - neutral - 1..7 and moves one notch at a time, so reverse only comes after neutral;
+//  - changing gear needs the clutch pedal down;
+//  - 7->6, 6->5 and 5->4 are locked while the engine would turn too fast, and a lamp left of the periscope says so;
+//  - the brake pedal is parked on a toothed latch;
+//  - the hand throttle holds the fuel where it is set, on top of the pedal: handle forward = more;
+//  - the GPK-59 gyro shows the hull's heading on a drum of 60-00 mils, 20 to a small mark; its knob sets the reading.
+// The real tank has no automatic gears. They stay the default here; the selector then follows the gearbox.
+//
+// Server decides, everyone sees. Moving parts are Blueprint components (all optional), found by name: DriverPart_<Clutch,
+// Brake, Fuel, GearLever, BrakeLatch, Horn, TurnSwitch, HandThrottle, DomeSwitch>, each travelling to its sibling scene
+// component DriverPart_<name>_Worked. Also by name: GyroDrum (turned), TurnLamp_<Left|Right|Switch>* (blink),
+// DomeLamp* (glow) and the light component DriverDomeLight.
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "TSDriverControlsComponent.generated.h"
+
+class ATSTankControllerBase;
+class ATSTankPlayerState;
+class UAudioComponent;
+class UChaosWheeledVehicleMovementComponent;
+class ULightComponent;
+class UPrimitiveComponent;
+class USceneComponent;
+class USoundBase;
+
+UENUM()
+enum class ETSDriverControl : uint8
+{
+	Clutch,			// value 0 (up) .. 1 (down)
+	GearUp,
+	GearDown,
+	ManualGears,	// toggles
+	ParkingBrake,	// toggles
+	Horn,			// value 1 = pressed
+	TurnSignal,		// one notch of the left - off - right switch: value -1 or 1
+	HandThrottle,	// value is added to the setting, 0..1
+	DomeLight,		// toggles
+	GyroSet			// value in mils is added to the reading
+};
+
+UENUM()
+enum class ETSDriverControlResult : uint8
+{
+	Done,
+	Denied,			// not this tank's driver, or the tank has no such control
+	NeedsManual,	// the automatic gearbox has the selector
+	NeedsClutch,
+	EndOfTravel,
+	TooFast			// the selector is locked
+};
+
+UCLASS(ClassGroup = (TankSimulation), meta = (BlueprintSpawnableComponent))
+class UTSDriverControlsComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+	UTSDriverControlsComponent();
+
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+
+	// Server only.
+	ETSDriverControlResult TryControl(const ATSTankPlayerState* Requester, ETSDriverControl Control, float Value);
+
+	// Server only, no crew check: used by TryControl and tests.
+	ETSDriverControlResult ApplyControl(ETSDriverControl Control, float Value);
+
+	// Server only. An AI driver has no hands: automatic gears, everything released.
+	void ResetControls();
+
+	// Server only, after the tank worked out this frame's drive input. ThrottleCap: see UpdateTrackedSteering.
+	// Returns true while these controls decide throttle, brake and gear.
+	bool ApplyToVehicle(ATSTankControllerBase& Tank, UChaosWheeledVehicleMovementComponent& Move, float Drive, float ThrottleCap);
+
+	bool IsManualGears() const { return bManualGears; }
+	bool IsParkingBrakeOn() const { return bParkingBrake; }
+	bool IsHornOn() const { return bHorn; }
+	float GetClutch() const { return RepClutch / 255.f; }
+	float GetHandThrottle() const { return RepHandThrottle / 255.f; }
+	bool IsDomeLightOn() const { return bDomeLight; }
+
+	// -1 left, 0 off, 1 right.
+	int32 GetTurnSignal() const { return TurnSignal; }
+
+	// What the gyro's index points at, 0..5999 mils, growing clockwise.
+	int32 GetGyroReading() const;
+	static int32 ComputeGyroReading(float HullYawDeg, int32 SetMils);
+
+	// The fuel setting that counts: the pedal, or the hand throttle when that asks for more. Braking always wins.
+	static float ComputeDriveWithHandThrottle(float Drive, float HandThrottle);
+
+	// -1 reverse, 0 neutral, 1..7.
+	int32 GetSelectedGear() const { return GearLever; }
+
+	bool IsGearLocked() const { return bGearLocked; }
+
+	// The gearbox must be left alone by everything else.
+	bool OwnsGearbox() const { return bManualGears || GetClutch() >= ClutchReleasePoint; }
+
+	// 1 = fully engaged, 0 = engine disconnected.
+	static float ComputeClutchGrip(float Clutch);
+
+	// Pure, tested. EngineRpmInGear: what the road speed makes the engine turn in Gear.
+	static bool IsDownshiftLocked(int32 Gear, float EngineRpmInGear, float LockRpm);
+	static ETSDriverControlResult ComputeShift(int32 Gear, int32 Step, int32 NumForwardGears, float Clutch, bool bLocked);
+
+	// Where a hand takes hold of a part, in the world: its child DriverPart_<name>_Grab, or the part itself. False when
+	// the tank has no such part.
+	bool GetPartGrabLocation(FName PartName, FVector& OutLocation) const;
+
+	// Where a hand holding a part has moved it to: 0 = rest, 1 = worked.
+	float GetPartAlphaAtHand(FName PartName, const FVector& HandLocation, float Fallback) const;
+
+	// The selector notch a hand holding the knob is at.
+	int32 GetGearAtHand(const FVector& HandLocation) const;
+
+	static const FName PartGearLever;
+	static const FName PartBrakeLatch;
+	static const FName PartHorn;
+	static const FName PartTurnSwitch;
+	static const FName PartHandThrottle;
+	static const FName PartDomeSwitch;
+	static const FName PartGyroKnob;
+
+	// How near a hand must be to a part to work it in VR, cm.
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Driver Controls", meta = (ClampMin = "1.0"))
+	float HandReach = 9.f;
+
+	static constexpr float ClutchReleasePoint = 0.6f;
+
+protected:
+	// Above this the selector cannot leave 7, 6 or 5 downwards.
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Driver Controls")
+	float DownshiftLockRpm = 1500.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Driver Controls")
+	TObjectPtr<USoundBase> HornSound;
+
+	// Where the horn sounds from: a scene component of the tank. Falls back to the tank itself.
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Driver Controls")
+	FName HornEmitterName = TEXT("HornEmitter");
+
+	// Turn signal flashes per second.
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Driver Controls", meta = (ClampMin = "0.1"))
+	float TurnSignalHz = 1.5f;
+
+	// Bones of the interior mesh that this tank's own parts replace, hidden at BeginPlay.
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Driver Controls")
+	TArray<FName> ReplacedInteriorBones;
+
+private:
+	struct FPart
+	{
+		TWeakObjectPtr<USceneComponent> Component;
+		FTransform Rest;
+		FTransform Worked;
+		float Shown = -1.f;
+	};
+
+	void FindParts();
+	USceneComponent* GetPart(FName PartName) const;
+	void MovePart(FName PartName, float Alpha, float DeltaTime);
+	void UpdateTurnLamps();
+	void UpdateDomeLight();
+	void UpdateGearLock(const UChaosWheeledVehicleMovementComponent& Move);
+
+	UFUNCTION()
+	void OnRep_Horn();
+
+	UPROPERTY(Replicated)
+	uint8 RepClutch = 0;
+
+	UPROPERTY(Replicated)
+	int8 GearLever = 0;
+
+	UPROPERTY(Replicated)
+	bool bManualGears = false;
+
+	UPROPERTY(Replicated)
+	bool bParkingBrake = false;
+
+	UPROPERTY(Replicated)
+	int8 TurnSignal = 0;
+
+	UPROPERTY(Replicated)
+	uint8 RepHandThrottle = 0;
+
+	UPROPERTY(Replicated)
+	bool bDomeLight = false;
+
+	// Added to the hull's heading, 0..5999.
+	UPROPERTY(Replicated)
+	int16 GyroSetMils = 0;
+
+	UPROPERTY(ReplicatedUsing = OnRep_Horn)
+	bool bHorn = false;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> HornAudio;
+
+	TMap<FName, FPart> Parts;
+
+	// Lamp -> the switch position it blinks for; 0 = both.
+	TMap<TWeakObjectPtr<UPrimitiveComponent>, int32> TurnLamps;
+	uint8 ShownTurnLamps = 0;
+
+	TArray<TWeakObjectPtr<UPrimitiveComponent>> DomeLamps;
+	TWeakObjectPtr<ULightComponent> DomeLight;
+	float DomeIntensity = 0.f;
+	int32 ShownDomeLight = -1;
+
+	TWeakObjectPtr<USceneComponent> GyroDrum;
+	FQuat GyroRest = FQuat::Identity;
+
+	// Server only.
+	bool bGearLocked = false;
+	bool bOverriding = false;
+	int32 AutoGearBeforeClutch = 1;
+
+	// Selector position shown with automatic gears.
+	int32 ShownAutoGear = 0;
+};

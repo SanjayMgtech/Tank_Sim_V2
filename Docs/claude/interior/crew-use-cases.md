@@ -17,9 +17,10 @@ toggles, knobs, the commander grips and the new gunner yoke - [t90.md](t90.md). 
 | Steer with the two levers (desktop: A/D, VR stick) - levers animate | `SM_Driver_Port/Starboard_Handle` (bones) | ✅ measured in PIE 2026-12-21 | ✅ | [driver-controls.md](driver-controls.md) |
 | Steer by GRABBING the levers (VR, Levers mode) | same | ✅ confirmed in a headset 2026-12-21 (Levers mode) | ✅ | [t90.md](t90.md) |
 | Gas + brake pedals (desktop W/S, VR stick; VR Levers mode: right/left trigger) | `SM_Driver_Port/Starboard_Foot_Pad` (bones) | ✅ triggers confirmed in a headset 2026-12-21 | ✅ | brake = reverse throttle, no separate brake channel |
+| Clutch, gear lever, parking brake latch, horn button | `DriverPart_*` components (T-72 only) | ✅ host + 2 clients 2026-12-28, headset owed | - | [t72.md](../t72.md) |
 | Look out through the periscope screen | `SM_Driver_Glass_*`, `DriverScreen` + `DriverSceneCaptureComponent` | ✅ components present | ✅ | |
 | Driver panel (speed, position) | - | not wanted: real dials instead (user, 2026-12-22) | ✅ | `UTSDriverPanelWidget`; its vision buttons -> dash switches (plan A4) |
-| Live dials: speed (big left, x10 km/h), RPM (second, x500), gear (small, top left) | `SM_Driver_Dial_01..03` | ✅ PIE + client 2026-12-22, headset look owed | - | dials 04..07 have nothing simulated behind them and stay still; lamps: plan A3 |
+| Live dials: speed (big left, x10 km/h), RPM (second, x500), gear (small, top left) | `SM_Driver_Dial_01..03` | ✅ PIE + client 2026-12-22, headset look owed | - | dials 04..07 have nothing simulated behind them and stay still; warning lamps: T-72 only ([t72.md](../t72.md)) |
 
 ## Gunner (turret, traverses with the basket)
 | Use case | Model parts | T-90 | Notes |

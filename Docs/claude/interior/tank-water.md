@@ -12,5 +12,6 @@ Index: [README.md](README.md). Added 2026-12-17.
   Runs on every machine; no replication.
 - **Reflection only** (`/Script/UIWS.UIWSWaterBody`): the game module does not depend on UIWS, so a clone without it builds
   and the component disables itself with a log.
+- No splashes under `-nullrhi`: UIWS uses the spawned effect without a null check and crashed the host (2026-12-24).
 - `SplashStrengthScale` 3 makes splashes tank-sized. Only `BP_T90_Controller_Chaos` has the two components so far.
 - Built; **not yet seen in play.**

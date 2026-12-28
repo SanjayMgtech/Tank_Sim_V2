@@ -3,6 +3,7 @@
 #include "ChaosVehicleMovementComponent.h"
 #include "Net/UnrealNetwork.h"
 #include "Player/TSTankPlayerState.h"
+#include "Tank/TSDriverControlsComponent.h"
 #include "Tank/TSTankCrewComponent.h"
 #include "Tank/TSTankInterface.h"
 #include "Engine/World.h"
@@ -75,6 +76,11 @@ void UTSTankControlComponent::ApplyDriveInputAuthority(float Throttle, float Ste
 {
 	if (GetOwner() && GetOwner()->HasAuthority())
 	{
+		// The AI drives with automatic gears and never parks.
+		if (UTSDriverControlsComponent* Controls = GetOwner()->FindComponentByClass<UTSDriverControlsComponent>())
+		{
+			Controls->ResetControls();
+		}
 		SetDriveInputInternal(FVector2D(FMath::Clamp(Throttle, -1.f, 1.f), FMath::Clamp(Steering, -1.f, 1.f)));
 	}
 }

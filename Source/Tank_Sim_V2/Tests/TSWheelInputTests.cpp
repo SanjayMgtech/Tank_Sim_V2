@@ -36,6 +36,17 @@ bool FTSWheelMappingTest::RunTest(const FString& Parameters)
 		{ TEXT("IA_WheelReverse"),    FTSWheelKeys::Button(0), EInputActionValueType::Boolean },
 		{ TEXT("IA_WheelRightLever"), FTSWheelKeys::Button(4), EInputActionValueType::Boolean },
 		{ TEXT("IA_WheelLeftLever"),  FTSWheelKeys::Button(5), EInputActionValueType::Boolean },
+		{ TEXT("IA_DriverClutch"),       FTSWheelKeys::Clutch,    EInputActionValueType::Axis1D },
+		{ TEXT("IA_DriverManualGears"),  FTSWheelKeys::Button(1), EInputActionValueType::Boolean },
+		{ TEXT("IA_DriverParkingBrake"), FTSWheelKeys::Button(2), EInputActionValueType::Boolean },
+		{ TEXT("IA_DriverHorn"),         FTSWheelKeys::Button(3), EInputActionValueType::Boolean },
+		{ TEXT("IA_DriverGearUp"),       FTSWheelKeys::Button(6), EInputActionValueType::Boolean },
+		{ TEXT("IA_DriverGearDown"),     FTSWheelKeys::Button(7), EInputActionValueType::Boolean },
+		{ TEXT("IA_DriverTurnRight"),    FTSWheelKeys::Button(10), EInputActionValueType::Boolean },
+		{ TEXT("IA_DriverTurnLeft"),     FTSWheelKeys::Button(11), EInputActionValueType::Boolean },
+		{ TEXT("IA_DriverDomeLight"),    FTSWheelKeys::Button(9), EInputActionValueType::Boolean },
+		{ TEXT("IA_DriverHandThrottle"), FTSWheelKeys::Button(19), EInputActionValueType::Axis1D },
+		{ TEXT("IA_DriverGyroSet"),      EKeys::RightBracket,     EInputActionValueType::Axis1D },
 	};
 	for (const FExpected& E : Expected)
 	{
@@ -56,7 +67,9 @@ bool FTSWheelMappingTest::RunTest(const FString& Parameters)
 			continue;
 		}
 		const ATSCrewPawn* Pawn = PawnClass->GetDefaultObject<ATSCrewPawn>();
-		const UInputAction* Set[] = { Pawn->IA_WheelSteering, Pawn->IA_WheelGas, Pawn->IA_WheelBrake, Pawn->IA_WheelReverse, Pawn->IA_WheelRightLever, Pawn->IA_WheelLeftLever };
+		const UInputAction* Set[] = { Pawn->IA_WheelSteering, Pawn->IA_WheelGas, Pawn->IA_WheelBrake, Pawn->IA_WheelReverse, Pawn->IA_WheelRightLever, Pawn->IA_WheelLeftLever,
+			Pawn->IA_DriverClutch, Pawn->IA_DriverManualGears, Pawn->IA_DriverParkingBrake, Pawn->IA_DriverHorn, Pawn->IA_DriverGearUp, Pawn->IA_DriverGearDown,
+			Pawn->IA_DriverTurnRight, Pawn->IA_DriverTurnLeft, Pawn->IA_DriverDomeLight, Pawn->IA_DriverHandThrottle, Pawn->IA_DriverGyroSet };
 		for (int32 Index = 0; Index < UE_ARRAY_COUNT(Expected); ++Index)
 		{
 			TestEqual(FString::Printf(TEXT("%s.%s"), *PawnClass->GetName(), Expected[Index].Action), GetNameSafe(Set[Index]), FString(Expected[Index].Action));
@@ -99,6 +112,12 @@ bool FTSWheelMappingTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("brake held after stopping must not reverse"), Near(Drive(0, 0, 1, false, 10), 0, 0));
 	TestTrue(TEXT("brake while reversing pushes forward"), Near(Drive(0, 0, 1, true, -200), 1, 0));
 	TestTrue(TEXT("brake wins over gas"), Near(Drive(0, 1, 1, false, 0), 0, 0));
+
+	FTSWheelCommand Foot;
+	Foot.Gas = 0.5f;
+	TestTrue(TEXT("manual gears: gas is gas even with X in reverse"), Near(UTSWheelInputSubsystem::ComputeWheelDrive(Foot, true, 0.f, true), 0.5, 0));
+	Foot.Brake = 0.4f;
+	TestTrue(TEXT("manual gears: brake holds a stopped tank"), Near(UTSWheelInputSubsystem::ComputeWheelDrive(Foot, false, -200.f, true), -0.4, 0));
 
 	TestTrue(TEXT("180 deg right is full steering"), Near(Drive(180, 1, 0, false, 0), 1, 1));
 	TestTrue(TEXT("90 deg left is about half"), Near(Drive(-90, 1, 0, false, 0), 1, -0.49));

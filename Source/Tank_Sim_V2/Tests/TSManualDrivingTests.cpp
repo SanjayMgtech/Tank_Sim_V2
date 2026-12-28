@@ -25,6 +25,7 @@
 #include "Misc/AutomationTest.h"
 
 #include "Core/TSGameMode.h"
+#include "Tank/TSDriverControlsComponent.h"
 #include "UI/TSVRHandComponent.h"
 #include "Core/TSTypes.h"
 #include "Engine/Engine.h"
@@ -827,8 +828,142 @@ bool FTSInteriorGaugeAngleTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("full scale sits on the last mark"), ATSTankControllerBase::ComputeGaugeAngle(Speed, 60.f), 118.f, 1e-3f);
 	TestEqual(TEXT("over full scale stops at the last mark"), ATSTankControllerBase::ComputeGaugeAngle(Speed, 500.f), 118.f, 1e-3f);
 	TestEqual(TEXT("negative stops at the first mark"), ATSTankControllerBase::ComputeGaugeAngle(Speed, -5.f), -122.f, 1e-3f);
+
+	FTSInteriorGauge Gear;	// the T-72: 7 gears on a dial printed 0 to 6, every printed mark still right
+	Gear.Source = ETSInteriorGaugeSource::Gear;
+	Gear.FullScaleValue = 7.f;
+	Gear.ZeroMarkAngle = -122.f;
+	Gear.FullMarkAngle = 158.f;
+	TestEqual(TEXT("3rd gear sits on the printed 3"), ATSTankControllerBase::ComputeGaugeAngle(Gear, 3.f), -2.f, 1e-3f);
+	TestEqual(TEXT("6th gear sits on the printed 6"), ATSTankControllerBase::ComputeGaugeAngle(Gear, 6.f), 118.f, 1e-3f);
+	TestEqual(TEXT("7th gear has its own mark"), ATSTankControllerBase::ComputeGaugeAngle(Gear, 7.f), 158.f, 1e-3f);
+
 	Speed.FullScaleValue = 0.f;
 	TestTrue(TEXT("a zero full scale does not divide by zero"), FMath::IsFinite(ATSTankControllerBase::ComputeGaugeAngle(Speed, 1.f)));
+	return true;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Driver warning lamps: tank state -> which lamps are lit.
+// ------------------------------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FTSInteriorLampsTest,
+	"TankSim.Interior.Lamps",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTSInteriorLampsTest::RunTest(const FString& Parameters)
+{
+	auto Bits = [](std::initializer_list<ETSInteriorLamp> Lamps)
+	{
+		int32 Mask = 0;
+		for (const ETSInteriorLamp Lamp : Lamps) { Mask |= 1 << static_cast<uint8>(Lamp); }
+		return Mask;
+	};
+	using L = ETSInteriorLamp;
+	FTSInteriorLampInputs Idle;
+	Idle.EngineRPM = 800.f;
+	Idle.MaxRPM = 2000.f;
+	auto With = [&Idle](TFunctionRef<void(FTSInteriorLampInputs&)> Change)
+	{
+		FTSInteriorLampInputs In = Idle;
+		Change(In);
+		return static_cast<int32>(ATSTankControllerBase::ComputeInteriorLamps(In));
+	};
+
+	TestEqual(TEXT("parked, engine on"), With([](auto&) {}), Bits({ L::Engine, L::Neutral }));
+	TestEqual(TEXT("driving forward"), With([](auto& In) { In.Throttle = 1.f; In.Gear = 3; In.ForwardSpeedCm = 500.f; }), Bits({ L::Engine }));
+	TestEqual(TEXT("coasting is not braking"), With([](auto& In) { In.Gear = 3; In.ForwardSpeedCm = 500.f; }), Bits({ L::Engine }));
+	TestEqual(TEXT("braking"), With([](auto& In) { In.Throttle = -0.3f; In.Gear = 3; In.ForwardSpeedCm = 500.f; }), Bits({ L::Engine, L::Brake }));
+	TestEqual(TEXT("reversing"), With([](auto& In) { In.Throttle = -1.f; In.Gear = -1; In.ForwardSpeedCm = -100.f; }), Bits({ L::Engine, L::Reverse }));
+	TestEqual(TEXT("at the rev limit"), With([](auto& In) { In.Throttle = 1.f; In.Gear = 7; In.ForwardSpeedCm = 1600.f; In.EngineRPM = 2000.f; }), Bits({ L::Engine, L::HighRpm }));
+	TestEqual(TEXT("in gear by hand, standing"), With([](auto& In) { In.bManualGears = true; In.Gear = 2; }), Bits({ L::Engine }));
+	TestEqual(TEXT("neutral by hand, rolling"), With([](auto& In) { In.bManualGears = true; In.ForwardSpeedCm = 300.f; }), Bits({ L::Engine, L::Neutral }));
+	TestEqual(TEXT("braking in reverse by hand"), With([](auto& In) { In.bManualGears = true; In.Gear = -1; In.Throttle = -1.f; In.ForwardSpeedCm = -100.f; }), Bits({ L::Engine, L::Reverse, L::Brake }));
+	TestEqual(TEXT("parked on the latch"), With([](auto& In) { In.bParkingBrake = true; }), Bits({ L::Engine, L::Neutral, L::Brake }));
+	TestEqual(TEXT("selector locked"), With([](auto& In) { In.bManualGears = true; In.Gear = 7; In.bGearLocked = true; In.ForwardSpeedCm = 1500.f; }), Bits({ L::Engine, L::GearLock }));
+	TestEqual(TEXT("gun to the left"), With([](auto& In) { In.TurretYawDeg = -40.f; }), Bits({ L::Engine, L::Neutral, L::Gun }));
+	TestEqual(TEXT("gun 350 deg = 10 deg"), With([](auto& In) { In.TurretYawDeg = 350.f; }), Bits({ L::Engine, L::Neutral }));
+	TestEqual(TEXT("too steep"), With([](auto& In) { In.PitchDeg = 31.f; }), Bits({ L::Engine, L::Neutral, L::Tilt }));
+	TestEqual(TEXT("side slope"), With([](auto& In) { In.RollDeg = -26.f; }), Bits({ L::Engine, L::Neutral, L::Tilt }));
+	TestEqual(TEXT("water and lights"), With([](auto& In) { In.bInWater = true; In.bHeadlights = true; }), Bits({ L::Engine, L::Neutral, L::Water, L::Lights }));
+	TestEqual(TEXT("damaged"), With([](auto& In) { In.Health = 0.4f; }), Bits({ L::Engine, L::Neutral, L::Damage }));
+	TestEqual(TEXT("wrecked"), With([](auto& In) { In.bWrecked = true; }), Bits({ L::Damage }));
+	return true;
+}
+
+// ------------------------------------------------------------------------------------------------
+// The T-72 gear selector and clutch.
+// ------------------------------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FTSDriverControlsTest,
+	"TankSim.Interior.DriverControls",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTSDriverControlsTest::RunTest(const FString& Parameters)
+{
+	using C = UTSDriverControlsComponent;
+	using R = ETSDriverControlResult;
+	const auto Shift = [](int32 Gear, int32 Step, float Clutch, bool bLocked = false) { return C::ComputeShift(Gear, Step, 7, Clutch, bLocked); };
+
+	TestTrue(TEXT("clutch down: neutral to 1st"), Shift(0, 1, 1.f) == R::Done);
+	TestTrue(TEXT("clutch up: refused"), Shift(0, 1, 0.f) == R::NeedsClutch);
+	TestTrue(TEXT("clutch half down: refused"), Shift(2, 1, 0.5f) == R::NeedsClutch);
+	TestTrue(TEXT("1st goes down to neutral, not to reverse"), Shift(1, -1, 1.f) == R::Done);
+	TestTrue(TEXT("neutral to reverse"), Shift(0, -1, 1.f) == R::Done);
+	TestTrue(TEXT("nothing behind reverse"), Shift(-1, -1, 1.f) == R::EndOfTravel);
+	TestTrue(TEXT("nothing after 7th"), Shift(7, 1, 1.f) == R::EndOfTravel);
+	TestTrue(TEXT("lock stops a downshift"), Shift(7, -1, 1.f, true) == R::TooFast);
+	TestTrue(TEXT("lock allows an upshift"), Shift(6, 1, 1.f, true) == R::Done);
+
+	TestTrue(TEXT("7 to 6 locked above 1500"), C::IsDownshiftLocked(7, 1600.f, 1500.f));
+	TestTrue(TEXT("5 to 4 locked above 1500"), C::IsDownshiftLocked(5, 1600.f, 1500.f));
+	TestFalse(TEXT("4 to 3 never locked"), C::IsDownshiftLocked(4, 1900.f, 1500.f));
+	TestFalse(TEXT("6 to 5 free below 1500"), C::IsDownshiftLocked(6, 1400.f, 1500.f));
+
+	TestEqual(TEXT("pedal up: full grip"), C::ComputeClutchGrip(0.f), 1.f);
+	TestEqual(TEXT("pedal down: no grip"), C::ComputeClutchGrip(1.f), 0.f);
+	TestTrue(TEXT("pedal partly up: slips"), C::ComputeClutchGrip(0.3f) > 0.2f && C::ComputeClutchGrip(0.3f) < 0.8f);
+
+	// The server rules on the component itself.
+	C* Controls = NewObject<C>(GetTransientPackage());
+	TestTrue(TEXT("automatic: the selector is not the driver's"), Controls->ApplyControl(ETSDriverControl::GearUp, 1.f) == R::NeedsManual);
+	Controls->ApplyControl(ETSDriverControl::ManualGears, 1.f);
+	Controls->ApplyControl(ETSDriverControl::Clutch, 1.f);
+	Controls->ApplyControl(ETSDriverControl::GearUp, 1.f);
+	Controls->ApplyControl(ETSDriverControl::GearUp, 1.f);
+	TestEqual(TEXT("two notches up from neutral"), Controls->GetSelectedGear(), 2);
+	Controls->ApplyControl(ETSDriverControl::ParkingBrake, 1.f);
+	TestTrue(TEXT("brake latched"), Controls->IsParkingBrakeOn());
+
+	// Turn switch: left - off - right, one notch at a time.
+	Controls->ApplyControl(ETSDriverControl::TurnSignal, -1.f);
+	Controls->ApplyControl(ETSDriverControl::TurnSignal, -1.f);
+	TestEqual(TEXT("turn switch stops at left"), Controls->GetTurnSignal(), -1);
+	Controls->ApplyControl(ETSDriverControl::TurnSignal, 1.f);
+	TestEqual(TEXT("then off"), Controls->GetTurnSignal(), 0);
+	Controls->ApplyControl(ETSDriverControl::TurnSignal, 1.f);
+	TestEqual(TEXT("then right"), Controls->GetTurnSignal(), 1);
+
+	Controls->ApplyControl(ETSDriverControl::HandThrottle, 0.4f);
+	TestTrue(TEXT("hand throttle stays where it is set"), FMath::IsNearlyEqual(Controls->GetHandThrottle(), 0.4f, 0.01f));
+	Controls->ApplyControl(ETSDriverControl::HandThrottle, 5.f);
+	TestEqual(TEXT("hand throttle ends at full"), Controls->GetHandThrottle(), 1.f);
+	TestEqual(TEXT("no pedal: the hand throttle feeds"), C::ComputeDriveWithHandThrottle(0.f, 0.4f), 0.4f);
+	TestEqual(TEXT("more pedal wins"), C::ComputeDriveWithHandThrottle(0.8f, 0.4f), 0.8f);
+	TestEqual(TEXT("braking wins"), C::ComputeDriveWithHandThrottle(-0.5f, 0.4f), -0.5f);
+
+	Controls->ApplyControl(ETSDriverControl::DomeLight, 1.f);
+	TestTrue(TEXT("dome light on"), Controls->IsDomeLightOn());
+
+	TestEqual(TEXT("gyro: a quarter turn right is 15-00"), C::ComputeGyroReading(90.f, 0), 1500);
+	TestEqual(TEXT("gyro: left of zero is below 60-00"), C::ComputeGyroReading(-90.f, 0), 4500);
+	TestEqual(TEXT("gyro: the knob shifts the reading"), C::ComputeGyroReading(90.f, 4700), 200);
+	Controls->ApplyControl(ETSDriverControl::GyroSet, -20.f);
+	TestEqual(TEXT("gyro: one mark back from zero"), Controls->GetGyroReading(), 5980);
+
+	Controls->ResetControls();
+	TestTrue(TEXT("reset: signal, throttle and light off"), Controls->GetTurnSignal() == 0 && Controls->GetHandThrottle() == 0.f && !Controls->IsDomeLightOn());
+	TestTrue(TEXT("reset: automatic, released"), !Controls->IsManualGears() && !Controls->IsParkingBrakeOn() && Controls->GetClutch() == 0.f && !Controls->OwnsGearbox());
 	return true;
 }
 

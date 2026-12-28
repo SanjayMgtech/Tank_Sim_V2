@@ -10,6 +10,7 @@
 #include "Engine/NetSerialization.h"
 #include "Player/TSHostVRPawn.h"
 #include "Tank/TSAITankSpawner.h"
+#include "Tank/TSDriverControlsComponent.h"
 #include "UI/TSRoleDebugRowWidget.h"
 #include "Environment/TSEnvironmentCatalog.h"
 #include "TSTankPlayerController.generated.h"
@@ -455,6 +456,10 @@ public:
 	UFUNCTION(Exec)
 	void TSDrive(float Throttle, float Steering, float Seconds);
 
+	// TSControl <clutch|up|down|manual|park|horn|turn|throttle|dome|gyro> [value]. The driver's own controls, for tests.
+	UFUNCTION(Exec)
+	void TSControl(const FString& Control, float Value);
+
 	// TSFire <cannon|mg> [count]. Gunner only - the server enforces the capability.
 	UFUNCTION(Exec)
 	void TSFire(const FString& Weapon);
@@ -603,6 +608,14 @@ public:
 
 	UFUNCTION(Server, Unreliable, WithValidation, BlueprintCallable, Category = "Tank Simulation")
 	void ServerSetDriveInput(float Throttle, float Steering);
+
+	// Clutch, gear selector, brake latch, horn. Reliable: each is one deliberate movement of a control.
+	UFUNCTION(Server, Reliable, WithValidation)
+	void ServerDriverControl(ETSDriverControl Control, float Value);
+
+	// The control did not move; says why.
+	UFUNCTION(Client, Reliable)
+	void ClientDriverControlRefused(ETSDriverControlResult Reason);
 
 	UFUNCTION(Server, Unreliable, WithValidation, BlueprintCallable, Category = "Tank Simulation")
 	void ServerAimTurret(FVector_NetQuantize AimPoint);

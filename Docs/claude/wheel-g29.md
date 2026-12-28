@@ -12,7 +12,13 @@ wheel -> `TSWheel_*` keys -> `IMC_Driver` -> `IA_Wheel*` actions -> `ComputeWhee
 | Middle pedal | `TSWheel_Brake` | `IA_WheelBrake` | brake |
 | X | `TSWheel_Button0` | `IA_WheelReverse` | forward <-> reverse (3 s message on screen) |
 | Paddles | `TSWheel_Button5` / `4` | `IA_WheelLeftLever` / `RightLever` | left / right lever fully pulled |
-| Clutch, force feedback, H-shifter | - | - | not used |
+| Left pedal | `TSWheel_Clutch` | `IA_DriverClutch` | clutch (T-72). Read from Windows axis U, a guess: check with `TSWheel status` |
+| Square / circle / triangle | `TSWheel_Button1` / `2` / `3` | `IA_DriverManualGears` / `ParkingBrake` / `Horn` | manual gears / parking brake / horn (T-72) |
+| R2 / L2 | `TSWheel_Button6` / `7` | `IA_DriverGearUp` / `GearDown` | gear up / down, clutch pressed (T-72) |
+| L3 / R3 | `TSWheel_Button11` / `10` | `IA_DriverTurnLeft` / `TurnRight` | turn signal switch (T-72) |
+| Options | `TSWheel_Button9` | `IA_DriverDomeLight` | dome light (T-72) |
+| + / - | `TSWheel_Button19` / `20` | `IA_DriverHandThrottle` | hand throttle, hold (T-72) |
+| Force feedback, H-shifter | - | - | not used |
 
 - **Change a control in `IMC_Driver`** (keys are listed under "Steering Wheel", buttons 0-23). The Dead Zone modifier sets dead zone and
   range as a share of the 450 deg to one side: lower 0.0089 = 4 deg, upper 0.4 = 180 deg. Pedals: lower 0.05.
@@ -26,8 +32,8 @@ wheel -> `TSWheel_*` keys -> `IMC_Driver` -> `IA_Wheel*` actions -> `ComputeWhee
 - Which Windows axis is which, inverted pedals and USB ids: `[/Script/Tank_Sim_V2.TSWheelInputSubsystem]` in `DefaultGame.ini` (`Axes`, `ProductIds`),
   all defaults for now.
 - Console: `TSWheel status` (live values), `TSWheel scan` (wheel plugged in after the game started; lists every controller).
-- **Test without a wheel:** `-TSWheelSim="seconds,steer,gas,brake,buttons;..."` on a client seated as Driver, plus
-  `-LogCmds="LogTankSim Verbose"` for one status line a second. It feeds the same keys as a real wheel. Steer is -1..1 over the whole 900 deg; buttons are a bit mask (X 1, left paddle 32).
+- **Test without a wheel:** `-TSWheelSim="seconds,steer,gas,brake,buttons,clutch;..."` on a client seated as Driver, plus
+  `-LogCmds="LogTankSim Verbose"` for one status line a second. It feeds the same keys as a real wheel. Steer is -1..1 over the whole 900 deg; buttons are a bit mask (X 1, square 2, circle 4, triangle 8, paddles 16 / 32, R2 64, L2 128).
 
 ## Tested
 `TankSim.Wheel.Mapping` (through the real `IMC_Driver`), keyboard W+D after the change, and a networked T-72 drive with the simulated wheel: parked wheel ignored, gas, steering, brake held 4 s without

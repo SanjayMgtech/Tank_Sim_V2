@@ -33,6 +33,45 @@ enum class ETSInteriorGaugeSource : uint8
 	Gear        // forward gear number; neutral and reverse read 0
 };
 
+// The driver's warning lamps. A tank gets one by having a mesh component named Lamp_<name> (Lamp_Engine, ...).
+// A number at the end makes a second lamp for the same warning (Lamp_Gun2).
+UENUM()
+enum class ETSInteriorLamp : uint8
+{
+	Engine,     // running
+	Neutral,    // standing still, no gas
+	Reverse,    // reverse gear
+	Brake,      // pedal slowing the tank
+	Lights,     // headlights on
+	HighRpm,    // engine at its limit
+	Gun,        // barrel sticks out past the side of the hull
+	Tilt,       // slope the tank is not made for
+	Water,      // in water
+	Damage,     // health below half, or wrecked
+	GearLock    // the selector cannot go down: engine too fast
+};
+
+// What the lamps are worked out from, on the server.
+struct FTSInteriorLampInputs
+{
+	float EngineRPM = 0.f;
+	float MaxRPM = 0.f;
+	int32 Gear = 0;
+	float Throttle = 0.f;        // negative = brake / reverse
+	float ForwardSpeedCm = 0.f;
+	float PitchDeg = 0.f;
+	float RollDeg = 0.f;
+	float TurretYawDeg = 0.f;    // relative to the hull
+	float GunWarningYawDeg = 17.f;
+	float Health = 1.f;          // 0..1
+	bool bHeadlights = false;
+	bool bInWater = false;
+	bool bWrecked = false;
+	bool bManualGears = false;	// the driver has the selector: Gear is where it stands, a negative throttle only brakes
+	bool bParkingBrake = false;
+	bool bGearLocked = false;
+};
+
 // One dial of a tank's interior. Angles are clock degrees as the reader sees them: 0 = straight up,
 // positive = clockwise.
 USTRUCT(BlueprintType)
@@ -779,6 +818,14 @@ public:
 	// reverse / forward behaviour takes over again.
 	void UpdateGradualBrake();
 
+	// Clutch, selector, brake latch and horn; null on a tank without them.
+	class UTSDriverControlsComponent* GetDriverControls() const;
+
+	int32 GetEngineGear() const { return RepEngineGear; }
+
+	// Protected in Chaos.
+	static float GetIdleBrakeInput(const UChaosVehicleMovementComponent& Move);
+
 	// Which seat components ride the turret. The Driver is deliberately absent - the driver's station
 	// is in the hull and must NOT rotate with the gun.
 	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Crew Station")
@@ -807,6 +854,12 @@ public:
 	// whose interior still fits inside its hull keeps the old always-visible behaviour.
 	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Crew Station")
 	TArray<FName> CrewOnlyInteriorComponents;
+
+	// The driver's periscope camera shows this tank's own hull and gun, as a real periscope does. The interior,
+	// the seated crew and attached actors stay hidden from it. Off: the whole own tank is hidden. Needs the camera
+	// placed OUTSIDE the hull mesh, and an interior listed in CrewOnlyInteriorComponents.
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Crew Station")
+	bool bDriverViewShowsOwnHull = false;
 
 	// True on this machine when its local player is crew of this tank (updated on a short timer).
 	UFUNCTION(BlueprintPure, Category = "Tank Simulation|Crew Station")
@@ -910,6 +963,19 @@ public:
 
 	// Clock angle the needle should point at for Value. Pure, tested.
 	static float ComputeGaugeAngle(const FTSInteriorGauge& Gauge, float Value);
+
+	// --- Interior warning lamps ---------------------------------------------------------------------
+	// Placement, colour and glow are Blueprint data: the components' material reads Custom Primitive Data 0
+	// (0 = off, 1 = on). The server decides, because health and headlights are not known on every machine.
+
+	// Turret angle from which the barrel sticks out past the side of the hull.
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Interior", meta = (ClampMin = "0.0", ClampMax = "180.0"))
+	float GunWarningYawDeg = 17.f;
+
+	bool IsInteriorLampOn(ETSInteriorLamp Lamp) const { return (RepInteriorLamps & (1 << static_cast<uint8>(Lamp))) != 0; }
+
+	// Bit n = lamp n. Pure, tested.
+	static uint16 ComputeInteriorLamps(const FTSInteriorLampInputs& In);
 
 	// Convenience rotators, so a Transform (Modify) Bone node can be fed directly instead of wiring a
 	// multiply per bone. The ANGLE is Blueprint data (below) because the travel differs per tank;
@@ -1430,6 +1496,21 @@ private:
 
 	// Server: samples the engine. Every machine: moves the needles.
 	void UpdateInteriorGauges(float DeltaTime);
+
+	void FindInteriorLamps();
+	void UpdateInteriorLamps();
+
+	UPROPERTY(Transient)
+	TMap<TObjectPtr<class UPrimitiveComponent>, ETSInteriorLamp> InteriorLamps;
+
+	// What the lamp components show now; -1 = nothing sent yet.
+	int32 ShownInteriorLamps = -1;
+
+	UPROPERTY(Replicated)
+	uint16 RepInteriorLamps = 0;
+
+	// Share of the throttle a held turn allows: the outer track is at the engine's limit. Set by UpdateTrackedSteering.
+	float TrackedThrottleCap = 1.f;
 
 	bool bTrackedTurnActive = false;
 	bool bGradualBrakeActive = false;
