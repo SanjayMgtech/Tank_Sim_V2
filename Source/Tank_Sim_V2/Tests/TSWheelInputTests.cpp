@@ -47,6 +47,7 @@ bool FTSWheelMappingTest::RunTest(const FString& Parameters)
 		{ TEXT("IA_DriverDomeLight"),    FTSWheelKeys::Button(9), EInputActionValueType::Boolean },
 		{ TEXT("IA_DriverHandThrottle"), FTSWheelKeys::Button(19), EInputActionValueType::Axis1D },
 		{ TEXT("IA_DriverGyroSet"),      EKeys::RightBracket,     EInputActionValueType::Axis1D },
+		{ TEXT("IA_DriverShifter"),      FTSWheelKeys::Button(12), EInputActionValueType::Axis1D },
 	};
 	for (const FExpected& E : Expected)
 	{
@@ -69,7 +70,7 @@ bool FTSWheelMappingTest::RunTest(const FString& Parameters)
 		const ATSCrewPawn* Pawn = PawnClass->GetDefaultObject<ATSCrewPawn>();
 		const UInputAction* Set[] = { Pawn->IA_WheelSteering, Pawn->IA_WheelGas, Pawn->IA_WheelBrake, Pawn->IA_WheelReverse, Pawn->IA_WheelRightLever, Pawn->IA_WheelLeftLever,
 			Pawn->IA_DriverClutch, Pawn->IA_DriverManualGears, Pawn->IA_DriverParkingBrake, Pawn->IA_DriverHorn, Pawn->IA_DriverGearUp, Pawn->IA_DriverGearDown,
-			Pawn->IA_DriverTurnRight, Pawn->IA_DriverTurnLeft, Pawn->IA_DriverDomeLight, Pawn->IA_DriverHandThrottle, Pawn->IA_DriverGyroSet };
+			Pawn->IA_DriverTurnRight, Pawn->IA_DriverTurnLeft, Pawn->IA_DriverDomeLight, Pawn->IA_DriverHandThrottle, Pawn->IA_DriverGyroSet, Pawn->IA_DriverShifter };
 		for (int32 Index = 0; Index < UE_ARRAY_COUNT(Expected); ++Index)
 		{
 			TestEqual(FString::Printf(TEXT("%s.%s"), *PawnClass->GetName(), Expected[Index].Action), GetNameSafe(Set[Index]), FString(Expected[Index].Action));
@@ -128,6 +129,34 @@ bool FTSWheelMappingTest::RunTest(const FString& Parameters)
 
 	TestTrue(TEXT("left paddle = left lever"), Near(Drive(0, 1, 0, false, 0, true, false), 1, -1));
 	TestTrue(TEXT("both paddles cancel"), Near(Drive(0, 1, 0, false, 0, true, true), 1, 0));
+
+	// --- Driving Force Shifter: each slot's button gives its gear (Logitech's table for the G29).
+	for (int32 Gear = 1; Gear <= 6; ++Gear)
+	{
+		TestEqual(FString::Printf(TEXT("shifter slot %d"), Gear), Modified(FTSWheelKeys::Button(11 + Gear), 1.f), static_cast<float>(Gear));
+	}
+	TestTrue(TEXT("reverse slot is negative and beats 6th if both report"), Modified(FTSWheelKeys::Button(18), 1.f) < -6.f);
+
+	{
+		FTSWheelShifter S;	// lever, selector, manual, clutch down, time
+		TestFalse(TEXT("untouched shifter asks nothing"), S.Update(0, 3, true, true, 0.0).IsSet() || S.Update(0, 3, true, true, 9.0).IsSet());
+		TestEqual(TEXT("1st asked, also from automatic gears"), S.Update(1, 0, false, true, 10.0).Get(0), 1);
+		TestFalse(TEXT("not every frame"), S.Update(1, 0, true, true, 10.1).IsSet());
+		TestFalse(TEXT("done"), S.Update(1, 1, true, true, 10.2).IsSet());
+		TestFalse(TEXT("R2 to another gear is left alone"), S.Update(1, 2, true, true, 12.0).IsSet());
+		TestFalse(TEXT("between slots"), S.Update(0, 1, true, true, 13.0).IsSet() || S.Update(0, 1, true, true, 13.2).IsSet());
+		TestEqual(TEXT("next slot"), S.Update(2, 1, true, false, 13.25).Get(0), 2);
+		TestFalse(TEXT("refused, clutch up: waits"), S.Update(2, 1, true, false, 14.0).IsSet());
+		TestEqual(TEXT("clutch pressed: asks again"), S.Update(2, 1, true, true, 14.1).Get(0), 2);
+		S.Update(2, 2, true, true, 14.2);
+		S.Update(0, 2, true, true, 15.0);
+		TestEqual(TEXT("left out of gear: neutral"), S.Update(0, 2, true, true, 15.4).Get(9), 0);
+		S.Update(0, 0, true, true, 15.5);
+		S.Update(-1, 0, true, true, 16.0);
+		S.Update(-1, -1, true, true, 16.1);
+		S.Update(0, -1, false, false, 17.0);
+		TestFalse(TEXT("automatic gears: neutral is not asked"), S.Update(0, -1, false, false, 18.0).IsSet());
+	}
 
 	TestTrue(TEXT("axis middle"), FMath::IsNearlyEqual(UTSWheelInputSubsystem::NormalizeAxis(32768, 0, 65535), 0.5f, 0.001f));
 	TestEqual(TEXT("axis without a range"), UTSWheelInputSubsystem::NormalizeAxis(5, 0, 0), 0.f);

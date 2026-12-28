@@ -719,14 +719,14 @@ void ATSTankPlayerController::TSControl(const FString& Control, float Value)
 		{ TEXT("clutch"), ETSDriverControl::Clutch }, { TEXT("up"), ETSDriverControl::GearUp }, { TEXT("down"), ETSDriverControl::GearDown },
 		{ TEXT("manual"), ETSDriverControl::ManualGears }, { TEXT("park"), ETSDriverControl::ParkingBrake }, { TEXT("horn"), ETSDriverControl::Horn },
 		{ TEXT("turn"), ETSDriverControl::TurnSignal }, { TEXT("throttle"), ETSDriverControl::HandThrottle }, { TEXT("dome"), ETSDriverControl::DomeLight },
-		{ TEXT("gyro"), ETSDriverControl::GyroSet } };
+		{ TEXT("gyro"), ETSDriverControl::GyroSet }, { TEXT("gear"), ETSDriverControl::SelectGear } };
 	if (const ETSDriverControl* Found = Names.Find(Control.ToLower()))
 	{
 		ServerDriverControl(*Found, Value);
 	}
 	else
 	{
-		UE_LOG(LogTankSim, Warning, TEXT("TSControl: use clutch, up, down, manual, park, horn, turn, throttle, dome or gyro."));
+		UE_LOG(LogTankSim, Warning, TEXT("TSControl: use clutch, up, down, manual, park, horn, turn, throttle, dome, gyro or gear."));
 	}
 #endif
 }
@@ -2062,7 +2062,7 @@ void ATSTankPlayerController::ServerDriverControl_Implementation(ETSDriverContro
 
 bool ATSTankPlayerController::ServerDriverControl_Validate(ETSDriverControl Control, float Value)
 {
-	return Control <= ETSDriverControl::GyroSet && FMath::IsFinite(Value);
+	return Control <= ETSDriverControl::SelectGear && FMath::IsFinite(Value);
 }
 
 void ATSTankPlayerController::ClientDriverControlRefused_Implementation(ETSDriverControlResult Reason)

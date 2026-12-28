@@ -903,7 +903,7 @@ bool FTSDriverControlsTest::RunTest(const FString& Parameters)
 {
 	using C = UTSDriverControlsComponent;
 	using R = ETSDriverControlResult;
-	const auto Shift = [](int32 Gear, int32 Step, float Clutch, bool bLocked = false) { return C::ComputeShift(Gear, Step, 7, Clutch, bLocked); };
+	const auto Shift = [](int32 Gear, int32 Step, float Clutch, bool bLocked = false) { return C::ComputeShift(Gear, Gear + Step, 7, Clutch, bLocked); };
 
 	TestTrue(TEXT("clutch down: neutral to 1st"), Shift(0, 1, 1.f) == R::Done);
 	TestTrue(TEXT("clutch up: refused"), Shift(0, 1, 0.f) == R::NeedsClutch);
@@ -914,6 +914,10 @@ bool FTSDriverControlsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("nothing after 7th"), Shift(7, 1, 1.f) == R::EndOfTravel);
 	TestTrue(TEXT("lock stops a downshift"), Shift(7, -1, 1.f, true) == R::TooFast);
 	TestTrue(TEXT("lock allows an upshift"), Shift(6, 1, 1.f, true) == R::Done);
+
+	TestTrue(TEXT("a slot lever may skip gears"), C::ComputeShift(1, 4, 7, 1.f, false) == R::Done);
+	TestTrue(TEXT("skipping down is locked too"), C::ComputeShift(6, 2, 7, 1.f, true) == R::TooFast);
+	TestTrue(TEXT("already in that gear: no clutch needed"), C::ComputeShift(3, 3, 7, 0.f, true) == R::Done);
 
 	TestTrue(TEXT("7 to 6 locked above 1500"), C::IsDownshiftLocked(7, 1600.f, 1500.f));
 	TestTrue(TEXT("5 to 4 locked above 1500"), C::IsDownshiftLocked(5, 1600.f, 1500.f));
@@ -932,6 +936,16 @@ bool FTSDriverControlsTest::RunTest(const FString& Parameters)
 	Controls->ApplyControl(ETSDriverControl::GearUp, 1.f);
 	Controls->ApplyControl(ETSDriverControl::GearUp, 1.f);
 	TestEqual(TEXT("two notches up from neutral"), Controls->GetSelectedGear(), 2);
+	Controls->ApplyControl(ETSDriverControl::SelectGear, 5.f);
+	TestEqual(TEXT("slot lever: straight to 5th"), Controls->GetSelectedGear(), 5);
+	Controls->ApplyControl(ETSDriverControl::SelectGear, -1.f);
+	TestEqual(TEXT("slot lever: reverse"), Controls->GetSelectedGear(), -1);
+	TestTrue(TEXT("slot lever: no 8th"), Controls->ApplyControl(ETSDriverControl::SelectGear, 8.f) == R::EndOfTravel);
+	TestTrue(TEXT("slot lever: nonsense refused"), Controls->ApplyControl(ETSDriverControl::SelectGear, -1.e30f) == R::EndOfTravel);
+	Controls->ApplyControl(ETSDriverControl::ManualGears, 1.f);
+	Controls->ApplyControl(ETSDriverControl::Clutch, 0.f);
+	TestTrue(TEXT("slot lever without clutch: refused"), Controls->ApplyControl(ETSDriverControl::SelectGear, 1.f) == R::NeedsClutch);
+	TestTrue(TEXT("...but the automatic gearbox is out"), Controls->IsManualGears() && Controls->GetSelectedGear() == 0);
 	Controls->ApplyControl(ETSDriverControl::ParkingBrake, 1.f);
 	TestTrue(TEXT("brake latched"), Controls->IsParkingBrakeOn());
 

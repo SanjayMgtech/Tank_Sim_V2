@@ -32,6 +32,13 @@ namespace
 
 	constexpr double ScanIntervalSeconds = 5.0;
 
+	// Between two slots the lever is out of gear for a moment; only longer than this means neutral.
+	constexpr double NeutralDelaySeconds = 0.3;
+
+	// A refused gear is asked for again: soon with the clutch down, else just often enough to keep the message up.
+	constexpr double ShiftRetrySeconds = 0.3;
+	constexpr double ShiftReminderSeconds = 1.5;
+
 	const FName WheelKeyCategory(TEXT("TSWheel"));
 
 	void SendAxis(ATSTankPlayerController* Controller, const FKey& Key, float Value, float DeltaTime)
@@ -64,9 +71,45 @@ void FTSWheelKeys::Register()
 	EKeys::AddKey(FKeyDetails(Clutch, NSLOCTEXT("TSWheel", "Clutch", "Wheel Clutch Pedal"), FKeyDetails::Axis1D, WheelKeyCategory));
 	for (int32 Index = 0; Index < NumButtons; ++Index)
 	{
-		const TCHAR* Label = Index == 0 ? TEXT(" (X)") : Index == 4 ? TEXT(" (Right Paddle)") : Index == 5 ? TEXT(" (Left Paddle)") : TEXT("");
-		EKeys::AddKey(FKeyDetails(Button(Index), FText::FromString(FString::Printf(TEXT("Wheel Button %d%s"), Index, Label)), 0, WheelKeyCategory));
+		const FString Label = Index == 0 ? TEXT(" (X)") : Index == 4 ? TEXT(" (Right Paddle)") : Index == 5 ? TEXT(" (Left Paddle)")
+			: Index >= 12 && Index <= 17 ? *FString::Printf(TEXT(" (Shifter %d)"), Index - 11) : Index == 18 ? TEXT(" (Shifter Reverse)") : TEXT("");
+		EKeys::AddKey(FKeyDetails(Button(Index), FText::FromString(FString::Printf(TEXT("Wheel Button %d%s"), Index, *Label)), 0, WheelKeyCategory));
 	}
+}
+
+TOptional<int32> FTSWheelShifter::Update(int32 LeverGear, int32 SelectedGear, bool bManualGears, bool bClutchDown, double Now)
+{
+	if (LeverGear != 0)
+	{
+		LeftSlotAt = -1.0;
+	}
+	else if (LeftSlotAt < 0.0)
+	{
+		LeftSlotAt = Now;
+	}
+	if (LeverGear != Settled && (LeverGear != 0 || Now - LeftSlotAt >= NeutralDelaySeconds))
+	{
+		Settled = LeverGear;
+		Pending = LeverGear;
+		AskedAt = -1.0;
+	}
+	if (!Pending.IsSet())
+	{
+		return {};
+	}
+	// Done, or the driver went back to automatic gears. Always asked once: SelectedGear is a network trip old.
+	const bool bAsked = AskedAt >= 0.0;
+	if (bManualGears ? bAsked && SelectedGear == Pending.GetValue() : Pending.GetValue() == 0 || (bAsked && Now - AskedAt > 1.0))
+	{
+		Pending.Reset();
+		return {};
+	}
+	if (bAsked && Now - AskedAt < (bClutchDown ? ShiftRetrySeconds : ShiftReminderSeconds))
+	{
+		return {};
+	}
+	AskedAt = Now;
+	return Pending;
 }
 
 float UTSWheelInputSubsystem::NormalizeAxis(uint32 Raw, uint32 Min, uint32 Max)
@@ -318,6 +361,8 @@ bool UTSWheelInputSubsystem::ReadActions(const ATSTankPlayerController* Controll
 	OutCommand.bToggleReverse = Input->GetActionValue(Pawn->IA_WheelReverse).Get<bool>();
 	OutCommand.bLeftLever = Input->GetActionValue(Pawn->IA_WheelLeftLever).Get<bool>();
 	OutCommand.bRightLever = Input->GetActionValue(Pawn->IA_WheelRightLever).Get<bool>();
+	const int32 Gear = Pawn->IA_DriverShifter ? FMath::RoundToInt(Input->GetActionValue(Pawn->IA_DriverShifter).Get<float>()) : 0;
+	OutCommand.ShifterGear = FMath::Max(Gear, -1);
 	return true;
 }
 
@@ -341,6 +386,7 @@ void UTSWheelInputSubsystem::Tick(float DeltaTime)
 		ReleaseKeys(DeltaTime);
 		bCommandActive = false;
 		bReverse = false;
+		Shifter = FTSWheelShifter();
 		SeatedSince = -1.0;
 		return;
 	}
@@ -389,6 +435,18 @@ void UTSWheelInputSubsystem::Tick(float DeltaTime)
 	const APawn* Tank = Controller->GetAssignedTank();
 	const float ForwardSpeed = static_cast<float>(FVector::DotProduct(Tank->GetVelocity(), Tank->GetActorForwardVector()));
 	const UTSDriverControlsComponent* Controls = Tank->FindComponentByClass<UTSDriverControlsComponent>();
+	const int32 LeverWas = Shifter.GetSettled();
+	const TOptional<int32> Gear = Shifter.Update(Command.ShifterGear, Controls ? Controls->GetSelectedGear() : 0,
+		Controls && Controls->IsManualGears(), Controls && Controls->IsClutchDown(), GetWorld()->GetTimeSeconds());
+	if (Controls && Gear.IsSet())
+	{
+		Controller->ServerDriverControl(ETSDriverControl::SelectGear, static_cast<float>(Gear.GetValue()));
+	}
+	else if (!Controls && Shifter.GetSettled() != LeverWas && Shifter.GetSettled() != 0)
+	{
+		// A tank without a driver's gearbox knows only forward and reverse.
+		bReverse = Shifter.GetSettled() < 0;
+	}
 	const FVector2D Drive = ComputeWheelDrive(Command, bReverse, ForwardSpeed, Controls && Controls->IsManualGears());
 
 	const double Now = GetWorld()->GetTimeSeconds();
@@ -413,12 +471,12 @@ void UTSWheelInputSubsystem::Tick(float DeltaTime)
 FString UTSWheelInputSubsystem::DescribeStatus() const
 {
 	const APawn* Tank = FindLocalDriver() ? FindLocalDriver()->GetAssignedTank() : nullptr;
-	return FString::Printf(TEXT("wheel %s, seat %s, %s, steering %.3f gas %.2f%s brake %.2f%s clutch %.2f%s buttons 0x%X, speed %.1f km/h%s"),
+	return FString::Printf(TEXT("wheel %s, seat %s, %s, steering %.3f gas %.2f%s brake %.2f%s clutch %.2f%s buttons 0x%X, shifter %d, speed %.1f km/h%s"),
 		!SimSteps.IsEmpty() ? TEXT("simulated") : DeviceIndex == INDEX_NONE ? TEXT("not found") : *DeviceName,
 		Tank ? TEXT("driver") : TEXT("not driving"), bReverse ? TEXT("reverse") : TEXT("forward"),
 		Last.Steering, Last.Gas, bGasArmed ? TEXT("") : TEXT(" (press and release once)"),
 		Last.Brake, bBrakeArmed ? TEXT("") : TEXT(" (press and release once)"),
-		Last.Clutch, bClutchArmed ? TEXT("") : TEXT(" (press and release once)"), Last.Buttons,
+		Last.Clutch, bClutchArmed ? TEXT("") : TEXT(" (press and release once)"), Last.Buttons, Shifter.GetSettled(),
 		Tank ? static_cast<float>(FVector::DotProduct(Tank->GetVelocity(), Tank->GetActorForwardVector())) * 0.036f : 0.f, *RawAxes);
 }
 

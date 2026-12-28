@@ -210,9 +210,12 @@ bool UTSDriverControlsComponent::IsDownshiftLocked(int32 Gear, float EngineRpmIn
 	return Gear >= 5 && EngineRpmInGear > LockRpm;
 }
 
-ETSDriverControlResult UTSDriverControlsComponent::ComputeShift(int32 Gear, int32 Step, int32 NumForwardGears, float Clutch, bool bLocked)
+ETSDriverControlResult UTSDriverControlsComponent::ComputeShift(int32 Gear, int32 Wanted, int32 NumForwardGears, float Clutch, bool bLocked)
 {
-	const int32 Wanted = Gear + FMath::Sign(Step);
+	if (Wanted == Gear)
+	{
+		return ETSDriverControlResult::Done;
+	}
 	if (Wanted < -1 || Wanted > NumForwardGears)
 	{
 		return ETSDriverControlResult::EndOfTravel;
@@ -221,7 +224,7 @@ ETSDriverControlResult UTSDriverControlsComponent::ComputeShift(int32 Gear, int3
 	{
 		return ETSDriverControlResult::NeedsClutch;
 	}
-	return Step < 0 && bLocked ? ETSDriverControlResult::TooFast : ETSDriverControlResult::Done;
+	return Wanted < Gear && bLocked ? ETSDriverControlResult::TooFast : ETSDriverControlResult::Done;
 }
 
 ETSDriverControlResult UTSDriverControlsComponent::TryControl(const ATSTankPlayerState* Requester, ETSDriverControl Control, float Value)
@@ -272,28 +275,35 @@ ETSDriverControlResult UTSDriverControlsComponent::ApplyControl(ETSDriverControl
 		break;
 
 	case ETSDriverControl::ManualGears:
-		bManualGears = !bManualGears;
-		if (bManualGears)
-		{
-			// Take over in the gear the tank is in; a standing tank starts in neutral.
-			GearLever = Move && FMath::Abs(Move->GetForwardSpeed()) > 50.f ? static_cast<int8>(Move->GetCurrentGear()) : 0;
-		}
+		SetManualGears(!bManualGears, Move);
 		break;
 
 	case ETSDriverControl::GearUp:
 	case ETSDriverControl::GearDown:
+	case ETSDriverControl::SelectGear:
 	{
 		if (!bManualGears)
 		{
-			return ETSDriverControlResult::NeedsManual;
+			if (Control != ETSDriverControl::SelectGear)
+			{
+				return ETSDriverControlResult::NeedsManual;
+			}
+			SetManualGears(true, Move);
 		}
-		const int32 Step = Control == ETSDriverControl::GearUp ? 1 : -1;
-		const ETSDriverControlResult Result = ComputeShift(GearLever, Step, Move ? Move->TransmissionSetup.ForwardGearRatios.Num() : 7, GetClutch(), bGearLocked);
+		const int32 Wanted = Control == ETSDriverControl::SelectGear ? FMath::RoundToInt(FMath::Clamp(Value, -2.f, 100.f))
+			: GearLever + (Control == ETSDriverControl::GearUp ? 1 : -1);
+		// The real selector passes every gear on its way, so any locked one stops it.
+		bool bLocked = false;
+		for (int32 Gear = GearLever; Move && Gear > Wanted; --Gear)
+		{
+			bLocked |= IsLockedInGear(*Move, Gear);
+		}
+		const ETSDriverControlResult Result = ComputeShift(GearLever, Wanted, Move ? Move->TransmissionSetup.ForwardGearRatios.Num() : 7, GetClutch(), bLocked);
 		if (Result != ETSDriverControlResult::Done)
 		{
 			return Result;
 		}
-		GearLever = static_cast<int8>(GearLever + Step);
+		GearLever = static_cast<int8>(Wanted);
 		break;
 	}
 	}
@@ -301,6 +311,16 @@ ETSDriverControlResult UTSDriverControlsComponent::ApplyControl(ETSDriverControl
 	UE_LOG(LogTankSim, Log, TEXT("[DriverControls] %s: %s gears, selector %d, parking brake %s"), *GetNameSafe(GetOwner()),
 		bManualGears ? TEXT("manual") : TEXT("automatic"), GearLever, bParkingBrake ? TEXT("ON") : TEXT("off"));
 	return ETSDriverControlResult::Done;
+}
+
+void UTSDriverControlsComponent::SetManualGears(bool bManual, const UChaosWheeledVehicleMovementComponent* Move)
+{
+	bManualGears = bManual;
+	if (bManual)
+	{
+		// Take over in the gear the tank is in; a standing tank starts in neutral.
+		GearLever = Move && FMath::Abs(Move->GetForwardSpeed()) > 50.f ? static_cast<int8>(Move->GetCurrentGear()) : 0;
+	}
 }
 
 void UTSDriverControlsComponent::ResetControls()
@@ -319,21 +339,21 @@ void UTSDriverControlsComponent::ResetControls()
 	}
 }
 
-void UTSDriverControlsComponent::UpdateGearLock(const UChaosWheeledVehicleMovementComponent& Move)
+bool UTSDriverControlsComponent::IsLockedInGear(const UChaosWheeledVehicleMovementComponent& Move, int32 Gear) const
 {
 	const TArray<float>& Ratios = Move.TransmissionSetup.ForwardGearRatios;
-	bGearLocked = false;
-	if (bManualGears && Ratios.IsValidIndex(GearLever - 1) && !Move.Wheels.IsEmpty() && Move.Wheels[0])
+	if (!bManualGears || !Ratios.IsValidIndex(Gear - 1) || Move.Wheels.IsEmpty() || !Move.Wheels[0])
 	{
-		// From the road speed, because the clutch is down while the lever moves.
-		const float WheelRpm = FMath::Abs(Move.GetForwardSpeed()) / (UE_TWO_PI * Move.Wheels[0]->WheelRadius) * 60.f;
-		bGearLocked = IsDownshiftLocked(GearLever, WheelRpm * Ratios[GearLever - 1] * Move.TransmissionSetup.FinalRatio, DownshiftLockRpm);
+		return false;
 	}
+	// From the road speed, because the clutch is down while the lever moves.
+	const float WheelRpm = FMath::Abs(Move.GetForwardSpeed()) / (UE_TWO_PI * Move.Wheels[0]->WheelRadius) * 60.f;
+	return IsDownshiftLocked(Gear, WheelRpm * Ratios[Gear - 1] * Move.TransmissionSetup.FinalRatio, DownshiftLockRpm);
 }
 
 bool UTSDriverControlsComponent::ApplyToVehicle(ATSTankControllerBase& Tank, UChaosWheeledVehicleMovementComponent& Move, float Drive, float ThrottleCap)
 {
-	UpdateGearLock(Move);
+	bGearLocked = IsLockedInGear(Move, GearLever);
 
 	const float Grip = ComputeClutchGrip(GetClutch());
 	if (Tank.IsWrecked() || (!bManualGears && !bParkingBrake && RepHandThrottle == 0 && Grip >= 1.f))

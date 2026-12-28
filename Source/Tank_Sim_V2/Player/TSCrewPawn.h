@@ -445,6 +445,11 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Input|Driver Controls")
 	TObjectPtr<UInputAction> IA_DriverManualGears;
 
+	// A gear lever with a slot per gear (Logitech Driving Force Shifter): the value is the gear, below zero is reverse,
+	// 0 is no slot. Read by UTSWheelInputSubsystem, not bound.
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Input|Driver Controls")
+	TObjectPtr<UInputAction> IA_DriverShifter;
+
 	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Input|Driver Controls")
 	TObjectPtr<UInputAction> IA_DriverParkingBrake;
 

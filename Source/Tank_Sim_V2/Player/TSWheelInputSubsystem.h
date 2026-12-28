@@ -57,6 +57,24 @@ struct FTSWheelCommand
 	bool bLeftLever = false;
 	bool bRightLever = false;
 	bool bToggleReverse = false;
+	int32 ShifterGear = 0;	// -1 reverse, 0 no slot
+};
+
+// Turns the slots of an H-pattern gear lever into gear changes. Asks only when the lever moved, so a shifter that is not
+// there or not touched changes nothing and the other gear controls keep working; asks again while the gearbox refuses.
+struct FTSWheelShifter
+{
+	// The gear to ask for now, if any. SelectedGear: where the tank's selector stands. Automatic gears ignore neutral.
+	TOptional<int32> Update(int32 LeverGear, int32 SelectedGear, bool bManualGears, bool bClutchDown, double Now);
+
+	// The slot the lever was last moved to.
+	int32 GetSettled() const { return Settled; }
+
+private:
+	int32 Settled = 0;
+	TOptional<int32> Pending;
+	double LeftSlotAt = -1.0;
+	double AskedAt = -1.0;
 };
 
 UENUM()
@@ -141,6 +159,7 @@ private:
 
 	bool bReverse = false;
 	bool bReverseButtonWasDown = false;
+	FTSWheelShifter Shifter;
 	bool bCommandActive = false;
 
 	struct FSimStep { double Time = 0.0; FTSWheelState State; };

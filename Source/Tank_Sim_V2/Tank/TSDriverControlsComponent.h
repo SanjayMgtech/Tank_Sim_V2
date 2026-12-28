@@ -41,7 +41,8 @@ enum class ETSDriverControl : uint8
 	TurnSignal,		// one notch of the left - off - right switch: value -1 or 1
 	HandThrottle,	// value is added to the setting, 0..1
 	DomeLight,		// toggles
-	GyroSet			// value in mils is added to the reading
+	GyroSet,		// value in mils is added to the reading
+	SelectGear		// value is the gear, -1..7, from a gear lever that jumps between them. Takes the automatic gearbox out
 };
 
 UENUM()
@@ -103,15 +104,17 @@ public:
 
 	bool IsGearLocked() const { return bGearLocked; }
 
+	bool IsClutchDown() const { return GetClutch() >= ClutchReleasePoint; }
+
 	// The gearbox must be left alone by everything else.
-	bool OwnsGearbox() const { return bManualGears || GetClutch() >= ClutchReleasePoint; }
+	bool OwnsGearbox() const { return bManualGears || IsClutchDown(); }
 
 	// 1 = fully engaged, 0 = engine disconnected.
 	static float ComputeClutchGrip(float Clutch);
 
 	// Pure, tested. EngineRpmInGear: what the road speed makes the engine turn in Gear.
 	static bool IsDownshiftLocked(int32 Gear, float EngineRpmInGear, float LockRpm);
-	static ETSDriverControlResult ComputeShift(int32 Gear, int32 Step, int32 NumForwardGears, float Clutch, bool bLocked);
+	static ETSDriverControlResult ComputeShift(int32 Gear, int32 Wanted, int32 NumForwardGears, float Clutch, bool bLocked);
 
 	// Where a hand takes hold of a part, in the world: its child DriverPart_<name>_Grab, or the part itself. False when
 	// the tank has no such part.
@@ -171,7 +174,8 @@ private:
 	void MovePart(FName PartName, float Alpha, float DeltaTime);
 	void UpdateTurnLamps();
 	void UpdateDomeLight();
-	void UpdateGearLock(const UChaosWheeledVehicleMovementComponent& Move);
+	bool IsLockedInGear(const UChaosWheeledVehicleMovementComponent& Move, int32 Gear) const;
+	void SetManualGears(bool bManual, const UChaosWheeledVehicleMovementComponent* Move);
 
 	UFUNCTION()
 	void OnRep_Horn();
