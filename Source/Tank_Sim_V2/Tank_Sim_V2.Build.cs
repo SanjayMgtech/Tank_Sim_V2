@@ -29,12 +29,16 @@ public class Tank_Sim_V2 : ModuleRules
 			// types (EHMDTrackingOrigin, ...) still live in the HeadMountedDisplay module above.
 			// Both are needed - one for the enum, one for the calls.
 			"XRBase",
+			// The user account list (Core/TSAccountSubsystem).
+			"Json",
 		});
 
 		// Joystick API for the steering wheel (Player/TSWheelInputSubsystem).
 		if (Target.Platform == UnrealTargetPlatform.Win64)
 		{
 			PublicSystemLibraries.Add("winmm.lib");
+			// Password hashing (Core/TSAccountSubsystem).
+			PublicSystemLibraries.Add("bcrypt.lib");
 		}
 
 		// The VoiceChat module is header-only (interfaces resolved at runtime via IModularFeatures) and

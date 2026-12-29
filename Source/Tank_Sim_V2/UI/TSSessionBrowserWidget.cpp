@@ -11,11 +11,13 @@
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "Core/TSAccountSubsystem.h"
 #include "Core/TSGameInstance.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "Kismet/GameplayStatics.h"
 #include "Misc/PackageName.h"
 #include "Tank_Sim_V2.h"
 #include "UI/TSRoleDebugRowWidget.h"
@@ -55,8 +57,84 @@ UTSSessionBrowserWidget::UTSSessionBrowserWidget(const FObjectInitializer& Objec
 	AvailableMaps.Add(MakeMapOption(TEXT("Desert"), TEXT("Desert")));
 }
 
+void UTSSessionBrowserWidget::NativeOnInitialized()
+{
+	Super::NativeOnInitialized();
+	// Before the Slate widgets exist: a child inserted later would land at the end of the column.
+	BuildAccountLine();
+}
+
+void UTSSessionBrowserWidget::BuildAccountLine()
+{
+	const UTSAccountSubsystem* Accounts = UTSAccountSubsystem::Get(GetGameInstance());
+	if (!Accounts || !Accounts->RequiresLogin() || !Accounts->IsSignedIn())
+	{
+		return;
+	}
+
+	if (!Accounts->CanHostSession())
+	{
+		if (UWidget* CreateButton = GetWidgetFromName(TEXT("Btn_CreateSession")))
+		{
+			CreateButton->SetVisibility(ESlateVisibility::Collapsed);
+		}
+		if (UTextBlock* Subtitle = Cast<UTextBlock>(GetWidgetFromName(TEXT("Txt_Subtitle"))))
+		{
+			Subtitle->SetText(FText::FromString(TEXT("Refresh to find your instructor's session, then join it.")));
+		}
+	}
+
+	UVerticalBox* Body = Cast<UVerticalBox>(GetWidgetFromName(TEXT("BrowserBody")));
+	if (!Body)
+	{
+		return;
+	}
+	const FTSLobbyConsoleStyle Style;
+	UHorizontalBox* Line = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("AccountLine"));
+	UTextBlock* Who = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("Txt_Account"));
+	Who->SetText(FText::FromString(FString::Printf(TEXT("%s \u00B7 %s"), *Accounts->GetUserName(), Accounts->IsInstructor() ? TEXT("Instructor") : TEXT("Trainee"))));
+	Who->SetColorAndOpacity(FSlateColor(Style.TextColor));
+	TSLobbyConsoleUI::SetFont(Who, Style.FontSize, true);
+	if (UHorizontalBoxSlot* WhoSlot = Line->AddChildToHorizontalBox(Who))
+	{
+		WhoSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		WhoSlot->SetVerticalAlignment(VAlign_Center);
+	}
+
+	UButton* LogOut = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("Btn_LogOut"));
+	UTSRoleDebugRowWidget::MakeButtonNonFocusable(LogOut);
+	TSLobbyConsoleUI::ApplyButtonColor(LogOut, Style.ButtonIdleColor, Style);
+	UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
+	Label->SetText(FText::FromString(TEXT("LOG OUT")));
+	Label->SetColorAndOpacity(FSlateColor(Style.TextColor));
+	TSLobbyConsoleUI::SetFont(Label, Style.FontSize - 3, true, 60);
+	LogOut->SetContent(Label);
+	LogOut->OnClicked.AddDynamic(this, &UTSSessionBrowserWidget::HandleLogOutClicked);
+	Line->AddChildToHorizontalBox(LogOut);
+
+	if (UVerticalBoxSlot* LineSlot = Cast<UVerticalBoxSlot>(Body->InsertChildAt(0, Line)))
+	{
+		LineSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 12.f));
+	}
+}
+
+void UTSSessionBrowserWidget::HandleLogOutClicked()
+{
+	if (UTSAccountSubsystem* Accounts = UTSAccountSubsystem::Get(GetGameInstance()))
+	{
+		Accounts->SignOut();
+	}
+	// The menu level shows the login screen when it starts, so starting it again is the way back.
+	UGameplayStatics::OpenLevel(this, FName(*UGameplayStatics::GetCurrentLevelName(this)));
+}
+
 void UTSSessionBrowserWidget::BuildMapPicker()
 {
+	const UTSAccountSubsystem* Accounts = UTSAccountSubsystem::Get(GetGameInstance());
+	if (Accounts && !Accounts->CanHostSession())
+	{
+		return;
+	}
 	if (!bBuildMapPicker || AvailableMaps.Num() == 0 || !WidgetTree || MapTileFrames.Num() > 0)
 	{
 		return;
@@ -333,6 +411,12 @@ void UTSSessionBrowserWidget::NativeDestruct()
 
 void UTSSessionBrowserWidget::CreateSession(int32 MaxPlayers, bool bIsLAN)
 {
+	// Asked first: the menu level closes this widget on OnCreateSession, and a refusal would leave nothing.
+	const UTSAccountSubsystem* Accounts = UTSAccountSubsystem::Get(GetGameInstance());
+	if (Accounts && !Accounts->CanHostSession())
+	{
+		return;
+	}
 	OnCreateSession.Broadcast();
 	if (UTSSessionSubsystem* Sessions = GetSessionSubsystem())
 	{

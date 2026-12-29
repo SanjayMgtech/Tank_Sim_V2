@@ -62,6 +62,7 @@ class UTSSessionBrowserWidget : public UUserWidget
 public:
 	UTSSessionBrowserWidget(const FObjectInitializer& ObjectInitializer);
 
+	virtual void NativeOnInitialized() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
 
@@ -154,6 +155,12 @@ private:
 	// designer laid WBP_SessionBrowser out.
 	void ShowLoadingText(const FString& Message);
 	void HideLoadingText();
+
+	// Who is logged in, with LOG OUT. A trainee joins only, so the map picker and Create Session go.
+	void BuildAccountLine();
+
+	UFUNCTION()
+	void HandleLogOutClicked();
 
 	void BuildMapPicker();
 	void RefreshMapTiles();

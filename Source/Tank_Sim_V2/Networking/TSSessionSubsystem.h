@@ -119,6 +119,9 @@ private:
 	// regardless of which adapter it nominally belongs to. See CLAUDE.md.
 	void ApplyLanAddressWorkaroundIfNeeded();
 
+	// Hosting needs an instructor, joining any logged-in user (UTSAccountSubsystem). Says why not.
+	bool CheckAccount(bool bHosting) const;
+
 	void HandleCreateSessionComplete(FName SessionName, bool bWasSuccessful);
 	void HandleFindSessionsComplete(bool bWasSuccessful);
 	void HandleJoinSessionComplete(FName SessionName, EOnJoinSessionCompleteResult::Type Result);

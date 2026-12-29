@@ -1,5 +1,6 @@
 #include "Networking/TSSessionSubsystem.h"
 
+#include "Core/TSAccountSubsystem.h"
 #include "Engine/Engine.h"
 #include "Engine/EngineBaseTypes.h"
 #include "Engine/LocalPlayer.h"
@@ -239,6 +240,17 @@ IOnlineSessionPtr UTSSessionSubsystem::GetSessionInterface() const
 	return Subsystem ? Subsystem->GetSessionInterface() : nullptr;
 }
 
+bool UTSSessionSubsystem::CheckAccount(bool bHosting) const
+{
+	const UTSAccountSubsystem* Accounts = UTSAccountSubsystem::Get(GetGameInstance());
+	if (!Accounts || (bHosting ? Accounts->CanHostSession() : Accounts->CanJoinSession()))
+	{
+		return true;
+	}
+	PrintOnScreen(bHosting ? TEXT("[Session] Only a logged-in instructor can host a session.") : TEXT("[Session] Log in before joining a session."), FColor::Red);
+	return false;
+}
+
 void UTSSessionSubsystem::SetStatus(ETSSessionStatus NewStatus, const FString& Message)
 {
 	CurrentStatus = NewStatus;
@@ -258,6 +270,13 @@ FString UTSSessionSubsystem::GenerateLobbyCode() const
 
 void UTSSessionSubsystem::CreateLobby(int32 MaxPlayers)
 {
+	if (!CheckAccount(true))
+	{
+		SetStatus(ETSSessionStatus::Failed, TEXT("Only an instructor can host."));
+		OnCreateSessionComplete.Broadcast(false);
+		return;
+	}
+
 	IOnlineSessionPtr Sessions = GetSessionInterface();
 	EnsureDelegatesBound(Sessions);
 
@@ -334,6 +353,12 @@ void UTSSessionSubsystem::LeaveLobby()
 
 void UTSSessionSubsystem::CreateSession(int32 MaxPlayers, bool bIsLAN, bool bIsPresence, FString MapPath)
 {
+	if (!CheckAccount(true))
+	{
+		OnCreateSessionComplete.Broadcast(false);
+		return;
+	}
+
 	if (!MapPath.IsEmpty())
 	{
 		HostMapPath = MapPath;
@@ -538,6 +563,12 @@ void UTSSessionSubsystem::FindAndJoinFirstSession(int32 Attempts)
 
 void UTSSessionSubsystem::JoinSession(int32 SearchResultIndex)
 {
+	if (!CheckAccount(false))
+	{
+		OnJoinSessionComplete.Broadcast(false);
+		return;
+	}
+
 	IOnlineSessionPtr Sessions = GetSessionInterface();
 	EnsureDelegatesBound(Sessions);
 
