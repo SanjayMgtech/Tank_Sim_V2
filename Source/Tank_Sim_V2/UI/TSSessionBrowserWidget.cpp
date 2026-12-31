@@ -15,6 +15,7 @@
 #include "Components/VerticalBoxSlot.h"
 #include "Core/TSAccountSubsystem.h"
 #include "Core/TSGameInstance.h"
+#include "Core/TSMapLoadSubsystem.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/Texture2D.h"
@@ -376,6 +377,12 @@ void UTSSessionBrowserWidget::CreateSession(int32 MaxPlayers, bool bIsLAN)
 		return;
 	}
 	OnCreateSession.Broadcast();
+	// The loading screen shows the picked tile's name and picture.
+	UTSMapLoadSubsystem* Loader = GetGameInstance()->GetSubsystem<UTSMapLoadSubsystem>();
+	if (Loader && AvailableMaps.IsValidIndex(SelectedMapIndex) && AvailableMaps[SelectedMapIndex].GetMapPath() == HostMapPath)
+	{
+		Loader->SetMapPresentation(AvailableMaps[SelectedMapIndex].DisplayName, AvailableMaps[SelectedMapIndex].Thumbnail);
+	}
 	if (UTSSessionSubsystem* Sessions = GetSessionSubsystem())
 	{
 		Sessions->CreateSession(MaxPlayers, bIsLAN, false, HostMapPath);
@@ -397,6 +404,16 @@ void UTSSessionBrowserWidget::RefreshSessions(bool bIsLAN)
 void UTSSessionBrowserWidget::JoinSession(int32 SessionIndex)
 {
 	OnJoin.Broadcast(SessionIndex);
+	// Name and picture for the loading screen, when the host's map is one of the picker's.
+	if (UTSMapLoadSubsystem* Loader = GetGameInstance()->GetSubsystem<UTSMapLoadSubsystem>())
+	{
+		const FString MapName = LastResults.IsValidIndex(SessionIndex) ? LastResults[SessionIndex].MapName : FString();
+		const FTSMapOption* Map = AvailableMaps.FindByPredicate([&MapName](const FTSMapOption& Option)
+		{
+			return FPackageName::GetShortName(Option.GetMapPath()) == MapName;
+		});
+		Loader->SetMapPresentation(Map ? Map->DisplayName : FText(), Map ? Map->Thumbnail : TSoftObjectPtr<UTexture2D>());
+	}
 	if (UTSSessionSubsystem* Sessions = GetSessionSubsystem())
 	{
 		ShowLoadingText(TEXT("Joining session..."));
@@ -412,6 +429,7 @@ void UTSSessionBrowserWidget::HandleCreateSessionComplete(bool bWasSuccessful)
 void UTSSessionBrowserWidget::HandleFindSessionsComplete(bool bWasSuccessful, const TArray<FTSSessionSearchResult>& Results)
 {
 	HideLoadingText();
+	LastResults = Results;
 	OnSessionListUpdated(bWasSuccessful ? Results : TArray<FTSSessionSearchResult>());
 }
 

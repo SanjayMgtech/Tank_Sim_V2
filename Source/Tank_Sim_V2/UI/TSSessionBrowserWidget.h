@@ -174,6 +174,9 @@ private:
 
 	int32 SelectedMapIndex = INDEX_NONE;
 
+	// The last search, so joining a result can show its map on the loading screen.
+	TArray<FTSSessionSearchResult> LastResults;
+
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UBorder>> MapTileFrames;
 

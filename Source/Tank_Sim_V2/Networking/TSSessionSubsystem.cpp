@@ -1,6 +1,7 @@
 #include "Networking/TSSessionSubsystem.h"
 
 #include "Core/TSAccountSubsystem.h"
+#include "Core/TSMapLoadSubsystem.h"
 #include "Engine/Engine.h"
 #include "Engine/EngineBaseTypes.h"
 #include "Engine/LocalPlayer.h"
@@ -419,9 +420,15 @@ void UTSSessionSubsystem::HandleCreateSessionComplete(FName SessionName, bool bW
 	if (bWasSuccessful)
 	{
 		SetStatus(ETSSessionStatus::InLobby, TEXT("Lobby created."));
-		if (UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr)
+		const FString BaseMap = !HostMapPath.IsEmpty() ? HostMapPath : TEXT("/Game/TankSimulation/Maps/WarZone");
+		auto Travel = [this, BaseMap]()
 		{
-			const FString BaseMap = !HostMapPath.IsEmpty() ? HostMapPath : TEXT("/Game/TankSimulation/Maps/WarZone");
+			UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
+			if (!World)
+			{
+				return;
+			}
+
 			const FString TravelUrl = !CurrentLobbyCode.IsEmpty()
 				? FString::Printf(TEXT("%s?listen?LobbyCode=%s"), *BaseMap, *CurrentLobbyCode)
 				: FString::Printf(TEXT("%s?listen"), *BaseMap);
@@ -446,6 +453,16 @@ void UTSSessionSubsystem::HandleCreateSessionComplete(FName SessionName, bool bW
 				PrintOnScreen(FString::Printf(TEXT("[Session] Host traveling to level %s ..."), *TravelUrl), FColor::Cyan);
 				World->ServerTravel(TravelUrl, false);
 			}
+		};
+
+		// The map's assets load behind a loading screen first; the travel waits for a full bar.
+		if (UTSMapLoadSubsystem* Loader = GetGameInstance() ? GetGameInstance()->GetSubsystem<UTSMapLoadSubsystem>() : nullptr)
+		{
+			Loader->LoadThenOpen(BaseMap, false, MoveTemp(Travel));
+		}
+		else
+		{
+			Travel();
 		}
 	}
 	else
@@ -594,6 +611,8 @@ void UTSSessionSubsystem::JoinSession(int32 SearchResultIndex)
 	}
 
 	PrintOnScreen(FString::Printf(TEXT("[Session] Joining session at index %d..."), SearchResultIndex), FColor::Yellow);
+	JoiningMapName.Reset();
+	SessionSearch->SearchResults[SearchResultIndex].Session.SessionSettings.Get(SETTING_MAPNAME, JoiningMapName);
 	Sessions->JoinSession(*LocalPlayer->GetPreferredUniqueNetId(), NAME_GameSession, SessionSearch->SearchResults[SearchResultIndex]);
 }
 
@@ -621,14 +640,29 @@ void UTSSessionSubsystem::HandleJoinSessionComplete(FName SessionName, EOnJoinSe
 				}
 				ConnectString = FixedConnectString;
 
-				if (APlayerController* PC = GetGameInstance() ? GetGameInstance()->GetFirstLocalPlayerController() : nullptr)
+				auto Travel = [this, ConnectString]()
 				{
-					PrintOnScreen(FString::Printf(TEXT("[Session] Traveling to %s ..."), *ConnectString), FColor::Cyan);
-					PC->ClientTravel(ConnectString, TRAVEL_Absolute);
+					if (APlayerController* PC = GetGameInstance() ? GetGameInstance()->GetFirstLocalPlayerController() : nullptr)
+					{
+						PrintOnScreen(FString::Printf(TEXT("[Session] Traveling to %s ..."), *ConnectString), FColor::Cyan);
+						PC->ClientTravel(ConnectString, TRAVEL_Absolute);
+					}
+					else
+					{
+						PrintOnScreen(TEXT("[Session] Resolved connect string but no local PlayerController to travel with."), FColor::Red);
+					}
+				};
+
+				// Same loading screen as hosting. The host only advertises the map's short name.
+				const FString MapPath = TEXT("/Game/TankSimulation/Maps/") + JoiningMapName;
+				UTSMapLoadSubsystem* Loader = GetGameInstance() ? GetGameInstance()->GetSubsystem<UTSMapLoadSubsystem>() : nullptr;
+				if (Loader && !JoiningMapName.IsEmpty() && FPackageName::DoesPackageExist(MapPath))
+				{
+					Loader->LoadThenOpen(MapPath, true, MoveTemp(Travel));
 				}
 				else
 				{
-					PrintOnScreen(TEXT("[Session] Resolved connect string but no local PlayerController to travel with."), FColor::Red);
+					Travel();
 				}
 			}
 			else
