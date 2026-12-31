@@ -27,6 +27,20 @@
 			"Enabled": true
 		},
 		{
+			"Name": "Fracture",
+			"Enabled": true,
+			"TargetAllowList": [
+				"Editor"
+			]
+		},
+		{
+			"Name": "PlanarCut",
+			"Enabled": true,
+			"TargetAllowList": [
+				"Editor"
+			]
+		},
+		{
 			"Name": "EnhancedInput",
 			"Enabled": true
 		},

@@ -23,6 +23,7 @@
 #include "UI/TSHostVoicePanelWidget.h"
 #include "UI/TSHostAIPanelWidget.h"
 #include "UI/TSEnvironmentPanelWidget.h"
+#include "Environment/TSDestruction.h"
 #include "Environment/TSEnvironmentComponent.h"
 #include "Voice/TSVoiceRouterSubsystem.h"
 #include "Voice/TSVoiceSubsystem.h"
@@ -2108,6 +2109,14 @@ void ATSTankPlayerController::ServerFireMainCannon_Implementation()
 bool ATSTankPlayerController::ServerFireMainCannon_Validate()
 {
 	return true;
+}
+
+void ATSTankPlayerController::ServerReportBuildingHit_Implementation(const FTSBuildingHit& Hit)
+{
+	if (UTSDestructionSubsystem* Destruction = GetWorld()->GetSubsystem<UTSDestructionSubsystem>())
+	{
+		Destruction->ReportHit(Hit);
+	}
 }
 
 void ATSTankPlayerController::ServerFireMachineGun_Implementation()

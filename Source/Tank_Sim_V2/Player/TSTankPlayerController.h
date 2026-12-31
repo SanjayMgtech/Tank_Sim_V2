@@ -623,6 +623,10 @@ public:
 	UFUNCTION(Server, Reliable, WithValidation, BlueprintCallable, Category = "Tank Simulation")
 	void ServerFireMainCannon();
 
+	// A main gun shell fired on this client hit a breakable building (Environment/TSDestruction).
+	UFUNCTION(Server, Reliable)
+	void ServerReportBuildingHit(const struct FTSBuildingHit& Hit);
+
 	UFUNCTION(Server, Unreliable, WithValidation, BlueprintCallable, Category = "Tank Simulation")
 	void ServerFireMachineGun();
 
