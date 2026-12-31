@@ -52,6 +52,8 @@ public class Tank_Sim_V2 : ModuleRules
 			PrivateDependencyModuleNames.Add("UnrealEd");
 			// UTSEnvironmentCatalog::RebuildFromUltraDynamicSky finds the weather presets.
 			PrivateDependencyModuleNames.Add("AssetRegistry");
+			// Environment/TSTerrainImport.cpp builds landscapes from prepared height files.
+			PrivateDependencyModuleNames.AddRange(new string[] { "Landscape", "MeshDescription", "StaticMeshDescription" });
 		}
 
 		// To include OnlineSubsystemSteam, add it to the plugins section in your uproject file with the Enabled attribute set to true

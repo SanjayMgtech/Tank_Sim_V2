@@ -699,6 +699,7 @@ public:
 	bool bSimulateVehicleOnAuthorityOnly = true;
 
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	// Exists for the crew station views, and the ordering is the whole point - see
 	// UpdateCrewViewCapture. Super::Tick runs the Blueprint's Event Tick, so the turret has already
@@ -860,6 +861,12 @@ public:
 	// placed OUTSIDE the hull mesh, and an interior listed in CrewOnlyInteriorComponents.
 	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Crew Station")
 	bool bDriverViewShowsOwnHull = false;
+
+	// The driver sees outside only through the periscope picture, never past the cabin. Clouds and fog are then not
+	// drawn for the player's own eyes while they sit there (about 3 ms in VR); the periscope camera still draws them.
+	// Leave off for a tank whose driver can look out directly.
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Crew Station")
+	bool bDriverCabinIsClosed = false;
 
 	// True on this machine when its local player is crew of this tank (updated on a short timer).
 	UFUNCTION(BlueprintPure, Category = "Tank Simulation|Crew Station")
@@ -1207,6 +1214,9 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Crew View", meta = (ClampMin = "0.0", ClampMax = "240.0"))
 	float CrewViewCaptureHz = 30.f;
 
+	// Console command TSCrewView <show flag> 0|1: one drawing effect of the view being used, on or off, to see what it costs.
+	void SetCrewViewShowFlag(const FString& FlagName, bool bOn);
+
 	// --- Periscope compasses -------------------------------------------------------------------
 	// MF_HUDCompass reads its heading out of a Material Parameter Collection, so the tank the local
 	// player is crewing pushes two headings into it every tick: the HULL's for the Driver's view and
@@ -1499,6 +1509,15 @@ private:
 
 	void FindInteriorLamps();
 	void UpdateInteriorLamps();
+
+	// Follows the console variable TSHeadlightShadows (off in VR, see [TankSim.VRGraphics]).
+	void UpdateHeadlightShadows();
+	bool bHeadlightShadowsShown = true;
+
+	// bDriverCabinIsClosed: switches the sky effects of the player's own view, and back again on leaving the seat.
+	void UpdateClosedCabinView();
+	void SetSkyHiddenFromPlayer(bool bHide);
+	bool bSkyHiddenFromPlayer = false;
 
 	UPROPERTY(Transient)
 	TMap<TObjectPtr<class UPrimitiveComponent>, ETSInteriorLamp> InteriorLamps;

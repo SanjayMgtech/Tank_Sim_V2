@@ -55,6 +55,7 @@ UTSSessionBrowserWidget::UTSSessionBrowserWidget(const FObjectInitializer& Objec
 	AvailableMaps.Add(MakeMapOption(TEXT("War Zone"), TEXT("WarZone")));
 	AvailableMaps.Add(MakeMapOption(TEXT("Tundra"), TEXT("Tundra")));
 	AvailableMaps.Add(MakeMapOption(TEXT("Desert"), TEXT("Desert")));
+	AvailableMaps.Add(MakeMapOption(TEXT("Sumerpur"), TEXT("Sumerpur")));
 }
 
 void UTSSessionBrowserWidget::NativeOnInitialized()

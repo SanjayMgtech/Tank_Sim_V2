@@ -1,7 +1,11 @@
 #include "Tank/TSTankControllerBase.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Engine/GameViewportClient.h"
+#include "EngineUtils.h"
 #include "Tank/TSTankControlComponent.h"
 #include "Tank/TSDriverControlsComponent.h"
 #include "Tank/TSTankAIComponent.h"
+#include "Tank/TSTankGroundComponent.h"
 #include "Tank/TSTankWaterComponent.h"
 #include "HAL/IConsoleManager.h"
 
@@ -408,6 +412,8 @@ void ATSTankControllerBase::Tick(float InDeltaSeconds)
 	UpdateInteriorControlState(InDeltaSeconds);
 	UpdateInteriorGauges(InDeltaSeconds);
 	UpdateInteriorLamps();
+	UpdateHeadlightShadows();
+	UpdateClosedCabinView();
 
 	UpdateCrewViewCapture(InDeltaSeconds);
 
@@ -891,6 +897,34 @@ void ATSTankControllerBase::ApplyVisionModeToActiveCapture()
 	}
 }
 
+static TAutoConsoleVariable<float> CVarCrewViewHz(TEXT("TSCrewViewHz"), -1.f,
+	TEXT("Crew view redraws per second, for all tanks. 0 = every frame, -1 = each tank's own CrewViewCaptureHz."));
+
+static FAutoConsoleCommandWithWorldAndArgs GCrewViewFlagCommand(
+	TEXT("TSCrewView"),
+	TEXT("TSCrewView <show flag> 0|1 - one drawing effect of the periscope or sight in use, e.g. TSCrewView VolumetricFog 0."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		if (Args.Num() < 2 || !World)
+		{
+			return;
+		}
+		for (TActorIterator<ATSTankControllerBase> It(World); It; ++It)
+		{
+			It->SetCrewViewShowFlag(Args[0], Args[1] != TEXT("0"));
+		}
+	}));
+
+void ATSTankControllerBase::SetCrewViewShowFlag(const FString& FlagName, bool bOn)
+{
+	const int32 FlagIndex = FEngineShowFlags::FindIndexByName(*FlagName);
+	if (FlagIndex != INDEX_NONE && ActiveCrewViewCapture)
+	{
+		ActiveCrewViewCapture->ShowFlags.SetSingleFlag(FlagIndex, bOn);
+		UE_LOG(LogTankSim, Log, TEXT("[Tank] %s: crew view %s = %d"), *GetName(), *FlagName, bOn ? 1 : 0);
+	}
+}
+
 void ATSTankControllerBase::UpdateCrewViewCapture(float InDeltaSeconds)
 {
 	// A dedicated server draws nothing for anybody. Checked explicitly rather than left to fall out
@@ -937,8 +971,11 @@ void ATSTankControllerBase::UpdateCrewViewCapture(float InDeltaSeconds)
 		return;
 	}
 
+	const float TestHz = CVarCrewViewHz.GetValueOnGameThread();
+	const float CaptureHz = TestHz >= 0.f ? TestHz : CrewViewCaptureHz;
+
 	// 0 Hz means every frame - the lowest latency and the highest cost.
-	if (CrewViewCaptureHz <= 0.f)
+	if (CaptureHz <= 0.f)
 	{
 		ActiveCrewViewCapture->CaptureScene();
 		return;
@@ -946,7 +983,7 @@ void ATSTankControllerBase::UpdateCrewViewCapture(float InDeltaSeconds)
 
 	CrewViewCaptureAccumulator += InDeltaSeconds;
 
-	const float CaptureInterval = 1.f / CrewViewCaptureHz;
+	const float CaptureInterval = 1.f / CaptureHz;
 	if (CrewViewCaptureAccumulator >= CaptureInterval)
 	{
 		// Subtract rather than zero, so the capture rate does not drift below the requested one on
@@ -1339,7 +1376,8 @@ uint16 ATSTankControllerBase::ComputeInteriorLamps(const FTSInteriorLampInputs& 
 	const auto Set = [&Mask](ETSInteriorLamp Lamp, bool bOn) { Mask |= bOn ? (1 << static_cast<uint8>(Lamp)) : 0; };
 	Set(ETSInteriorLamp::Engine, bEngine);
 	Set(ETSInteriorLamp::Neutral, bEngine && (In.bManualGears ? In.Gear == 0 : bStopped && FMath::Abs(In.Throttle) < 0.01f));
-	Set(ETSInteriorLamp::Reverse, bEngine && In.Gear < 0);
+	// The automatic gearbox drops into reverse when braked to a stop: not reverse until the driver asks for it.
+	Set(ETSInteriorLamp::Reverse, bEngine && In.Gear < 0 && (In.bManualGears || !bStopped || FMath::Abs(In.Throttle) >= 0.01f));
 	const bool bBraking = In.bManualGears ? In.Throttle < -0.01f : FMath::Abs(In.Throttle) > 0.01f && In.Throttle * In.ForwardSpeedCm < 0.f;
 	Set(ETSInteriorLamp::Brake, In.bParkingBrake || (!bStopped && bBraking));
 	Set(ETSInteriorLamp::GearLock, bEngine && In.bGearLocked);
@@ -1374,6 +1412,67 @@ void ATSTankControllerBase::FindInteriorLamps()
 			continue;
 		}
 		InteriorLamps.Add(Prim, static_cast<ETSInteriorLamp>(Value));
+	}
+}
+
+static TAutoConsoleVariable<bool> CVarHeadlightShadows(TEXT("TSHeadlightShadows"), true,
+	TEXT("Do tank headlights cast shadows? Lamps set to cast none in the Blueprint never do."));
+
+void ATSTankControllerBase::UpdateClosedCabinView()
+{
+	bool bInside = false;
+	if (bDriverCabinIsClosed && ActiveCrewViewRole == ETSCrewRole::Driver && ActiveCrewViewCapture)
+	{
+		// Only while the picture really is taken from the seat, not from a camera outside the tank.
+		const APlayerController* LocalPlayer = GetWorld()->GetFirstPlayerController();
+		bInside = LocalPlayer && LocalPlayer->PlayerCameraManager
+			&& FVector::Dist(LocalPlayer->PlayerCameraManager->GetCameraLocation(), ActiveCrewViewCapture->GetComponentLocation()) < 250.0;
+	}
+	if (bInside != bSkyHiddenFromPlayer)
+	{
+		SetSkyHiddenFromPlayer(bInside);
+	}
+}
+
+void ATSTankControllerBase::SetSkyHiddenFromPlayer(bool bHide)
+{
+	UGameViewportClient* Viewport = GetWorld() ? GetWorld()->GetGameViewport() : nullptr;
+	if (!Viewport)
+	{
+		return;
+	}
+	// Scene captures have show flags of their own, so the periscope is not affected.
+	Viewport->EngineShowFlags.SetCloud(!bHide);
+	Viewport->EngineShowFlags.SetFog(!bHide);
+	Viewport->EngineShowFlags.SetVolumetricFog(!bHide);
+	bSkyHiddenFromPlayer = bHide;
+	UE_LOG(LogTankSim, Log, TEXT("[Tank] %s: clouds and fog %s for the player's own view."), *GetName(), bHide ? TEXT("off") : TEXT("on"));
+}
+
+void ATSTankControllerBase::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (bSkyHiddenFromPlayer)
+	{
+		SetSkyHiddenFromPlayer(false);
+	}
+	Super::EndPlay(EndPlayReason);
+}
+
+void ATSTankControllerBase::UpdateHeadlightShadows()
+{
+	const bool bWanted = CVarHeadlightShadows.GetValueOnGameThread();
+	if (bWanted == bHeadlightShadowsShown)
+	{
+		return;
+	}
+	bHeadlightShadowsShown = bWanted;
+	for (const TCHAR* LampName : { TEXT("Light_L"), TEXT("Light_R") })
+	{
+		if (ULightComponent* Lamp = FindObjectFast<ULightComponent>(this, LampName))
+		{
+			const ULightComponent* Authored = Cast<ULightComponent>(Lamp->GetArchetype());
+			Lamp->SetCastShadows(bWanted && (!Authored || Authored->CastShadows));
+		}
 	}
 }
 
@@ -1734,7 +1833,8 @@ void ATSTankControllerBase::UpdateTrackedSteering(float DeltaTime)
 	}
 
 	// Yaw rate that puts the hull on that radius, no faster than the ground can hold it.
-	const float GripLimit = MaxTurnLateralG * 980.f / FMath::Max(FMath::Abs(Speed), 1.f);
+	const UTSTankGroundComponent* Ground = FindComponentByClass<UTSTankGroundComponent>();
+	const float GripLimit = MaxTurnLateralG * (Ground ? Ground->GetTurnGrip() : 1.f) * 980.f / FMath::Max(FMath::Abs(Speed), 1.f);
 	const float WantedYaw = FMath::Clamp(Speed / TurnRadius, -GripLimit, GripLimit) * FMath::Sign(Drive.Y);
 	const float YawRate = FVector::DotProduct(MeshComp->GetPhysicsAngularVelocityInRadians(), GetActorUpVector());
 	const float Error = WantedYaw - YawRate;

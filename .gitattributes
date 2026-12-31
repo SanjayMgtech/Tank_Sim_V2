@@ -1,1 +1,2 @@
 *.umap filter=lfs diff=lfs merge=lfs -text
+Content/TankSimulation/Terrain/Plants/Meshes/jacaranda_tree/jacaranda_tree_2k.uasset filter=lfs diff=lfs merge=lfs -text
