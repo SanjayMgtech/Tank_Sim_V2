@@ -912,3 +912,29 @@ the headset and unusable from the desk.
   Login -> panel (cursor off), clicking Login on the panel moved the Session Browser onto it, None ->
   back to the viewport (cursor on); `TankSim.*` 13/13. **Owed a headset test:** panel distance/size feel,
   trigger click and poke on the menu, and F2 / left Y in a packaged build.
+
+---
+
+## VR graphics settings (2026-12-29)
+
+`UTSVRModeLibrary::SetVRModeEnabled` applies the settings listed in `DefaultGame.ini` `[TankSim.VRGraphics]` when stereo
+comes on and puts the old values back when it goes off. Add or remove `+Settings=name=value` lines there, no rebuild needed.
+Console: `TSVRGraphics 1` / `TSVRGraphics 0` compares the two by eye. Test: `TankSim.VR.GraphicsProfile`.
+
+Measure two-eye cost WITHOUT a headset: run the game with `-emulatestereo -RenderOffscreen -windowed -ForceRes -ResX=3664 -ResY=1920`.
+Without `-RenderOffscreen` Windows may shrink the window to the monitor and the numbers come out half as big: check the
+size of a screenshot. Measured numbers are in [terrain.md](terrain.md), "Frame cost". Looks and comfort still need a check in a headset.
+
+**Headset test, Quest over Link, T-72 driver on Sumerpur (2026-12-29):** 26.8 ms per frame (37 per second, worst 5 % 52 ms) at 72 Hz.
+Graphics card 27.4 ms, game thread 26.6 ms, of which 12.6 ms is counted as "UI" (not investigated yet). The street measurement in
+terrain.md does not include the cabin, the periscope's extra view (2048x768) or Link's own load. The host ran on the same laptop.
+The heat guard froze the game after about 30 s of driving (CPU 90, GPU 85 C).
+**Correction, same day (driver's seat, two eyes, no headset, 3664x1920):** 20 ms graphics card, only 6.6 ms real game work, UI 0.6 ms.
+So the graphics card is the limit. The game thread's uneven 5-33 ms in the headset is the headset wait (`xrWaitFrame` in
+`OnBeginSimulation_GameThread`); the steady 12.6 ms "UI" there is still unexplained and needs a trace taken with the headset on.
+**Washed-out ground in the T-72 periscope, solved:** overexposure. The view adapts to the dark cabin, so the glass now lets less light
+through (`Transmission` 0.3, see [t72.md](t72.md)).
+**Where the driver's seat time goes:** the periscope's extra view about 5.7 ms (shadows 1.0, clouds 0.6, grass 0.5, the rest is the plain
+cost of one more view); clouds and fog drawn for the player's own eyes, which cannot see out, 2-3 ms, now skipped (`bDriverCabinIsClosed`).
+After both changes, tank standing still (averages): graphics card 17.6 -> 14.8 ms, whole frame about 18.5 -> 16.6 ms; with `r.ScreenPercentage=80`
+11.4 and 14.4 ms. The budget at 72 Hz is 13.9 ms. 80 percent is on in VR since 2026-12-29. Not yet repeated in the headset.

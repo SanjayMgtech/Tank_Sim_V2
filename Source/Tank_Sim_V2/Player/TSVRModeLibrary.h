@@ -46,6 +46,11 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Tank Simulation|VR")
 	static bool SetVRModeEnabled(bool bEnable, TEnumAsByte<EHMDTrackingOrigin::Type> TrackingOrigin = EHMDTrackingOrigin::Local);
 
+	// Applies the graphics settings listed in DefaultGame.ini [TankSim.VRGraphics], or puts back what they
+	// replaced. Two eyes at headset resolution cannot afford the flat-screen settings. SetVRModeEnabled calls it;
+	// the console command TSVRGraphics 0|1 compares the two by eye.
+	static void ApplyVRGraphics(bool bVR);
+
 	// Re-centres the headset so "forward" becomes wherever the player is currently looking. Seated
 	// in a tank this is what puts their head back on the crew station after they shift in the chair.
 	UFUNCTION(BlueprintCallable, Category = "Tank Simulation|VR")

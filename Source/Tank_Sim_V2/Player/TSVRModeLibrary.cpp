@@ -1,8 +1,10 @@
 #include "Player/TSVRModeLibrary.h"
 
 #include "Engine/Engine.h"
+#include "HAL/IConsoleManager.h"
 #include "HeadMountedDisplayFunctionLibrary.h"
 #include "IXRTrackingSystem.h"
+#include "Misc/ConfigCacheIni.h"
 #include "Tank_Sim_V2.h"
 
 bool UTSVRModeLibrary::IsStereoDeviceUsable()
@@ -68,6 +70,7 @@ bool UTSVRModeLibrary::SetVRModeEnabled(bool bEnable, TEnumAsByte<EHMDTrackingOr
 	}
 
 	const bool bActive = IsVRModeActive();
+	ApplyVRGraphics(bActive);
 	UE_LOG(LogTankSim, Log, TEXT("UTSVRModeLibrary: VR mode %s (requested %s, HMD connected: %s)."),
 		bActive ? TEXT("ON") : TEXT("OFF"),
 		bEnable ? TEXT("ON") : TEXT("OFF"),
@@ -75,6 +78,54 @@ bool UTSVRModeLibrary::SetVRModeEnabled(bool bEnable, TEnumAsByte<EHMDTrackingOr
 
 	return bActive;
 }
+
+// What each setting was before VR changed it. Empty while the flat-screen settings are in effect.
+static TMap<FString, FString> GFlatScreenGraphics;
+
+void UTSVRModeLibrary::ApplyVRGraphics(bool bVR)
+{
+	if (bVR == !GFlatScreenGraphics.IsEmpty())
+	{
+		return;
+	}
+	if (!bVR)
+	{
+		for (const TPair<FString, FString>& Old : GFlatScreenGraphics)
+		{
+			if (IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(*Old.Key))
+			{
+				Variable->Set(*Old.Value, ECVF_SetByCode);
+			}
+		}
+		GFlatScreenGraphics.Empty();
+		UE_LOG(LogTankSim, Log, TEXT("UTSVRModeLibrary: flat-screen graphics settings are back."));
+		return;
+	}
+
+	TArray<FString> Settings;
+	GConfig->GetArray(TEXT("TankSim.VRGraphics"), TEXT("Settings"), Settings, GGameIni);
+	for (const FString& Setting : Settings)
+	{
+		FString Name, Value;
+		IConsoleVariable* Variable = Setting.Split(TEXT("="), &Name, &Value) ? IConsoleManager::Get().FindConsoleVariable(*Name) : nullptr;
+		if (!Variable)
+		{
+			UE_LOG(LogTankSim, Warning, TEXT("UTSVRModeLibrary: [TankSim.VRGraphics] '%s' is not a setting the engine knows."), *Setting);
+			continue;
+		}
+		GFlatScreenGraphics.Add(Name, Variable->GetString());
+		Variable->Set(*Value, ECVF_SetByCode);
+	}
+	UE_LOG(LogTankSim, Log, TEXT("UTSVRModeLibrary: %d VR graphics settings applied."), GFlatScreenGraphics.Num());
+}
+
+static FAutoConsoleCommand GTSVRGraphicsCommand(
+	TEXT("TSVRGraphics"),
+	TEXT("TSVRGraphics 1 | 0 - the lighter VR graphics settings on or off, to compare them."),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		UTSVRModeLibrary::ApplyVRGraphics(Args.Num() > 0 && Args[0] != TEXT("0"));
+	}));
 
 void UTSVRModeLibrary::RecenterHMD()
 {
