@@ -5,7 +5,7 @@
 // NotifyContinue). The rest (password boxes, message, user list) is added here in the same style, and
 // the two buttons are relabelled per page:
 //   first run  -> create the first instructor       signed in -> CONTINUE / MANAGE USERS / LOG OUT
-//   log in     -> name + password                   users     -> list, add user, new password
+//   log in     -> name + password / MANAGE USERS    users     -> list, add user, new password
 // With bRequireLogin off it is what it was before: type a name, nothing is checked.
 #pragma once
 
@@ -68,7 +68,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Tank Simulation|UI")
 	void NotifyLogin();
 
-	// The second button. OnContinue only fires when no login is required.
+	// The second button (MANAGE USERS / BACK). OnContinue only fires when no login is required.
 	UFUNCTION(BlueprintCallable, Category = "Tank Simulation|UI")
 	void NotifyContinue();
 
@@ -111,6 +111,9 @@ private:
 	void ShowMessage(const FText& Text, bool bError);
 	void SetLabel(FName WidgetName, const FString& Text);
 	void SetNewUserRole(ETSUserRole NewRole);
+
+	// Signs in with the name and password boxes; on failure says why and returns false.
+	bool SignInFromFields();
 
 	// Creates or updates from the two password boxes, after checking that they match.
 	void SubmitNewUser(bool bFirstUser);

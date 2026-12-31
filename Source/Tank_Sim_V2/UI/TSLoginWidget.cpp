@@ -314,7 +314,7 @@ void UTSLoginWidget::ShowPage(EPage NewPage)
 	TSLoginUI::Show(UserListSection, Page == EPage::Users);
 	TSLoginUI::Show(RoleRow, Page == EPage::Users);
 	TSLoginUI::Show(LogOutButton, Page == EPage::SignedIn);
-	TSLoginUI::Show(GetWidgetFromName(TEXT("Btn_Continue")), Page == EPage::Users || (Page == EPage::SignedIn && Accounts->IsInstructor()));
+	TSLoginUI::Show(GetWidgetFromName(TEXT("Btn_Continue")), Page == EPage::LogIn || Page == EPage::Users || (Page == EPage::SignedIn && Accounts->IsInstructor()));
 	SetLabel(TEXT("Txt_NameHeader"), TEXT("NAME"));
 
 	switch (Page)
@@ -326,6 +326,7 @@ void UTSLoginWidget::ShowPage(EPage NewPage)
 	case EPage::LogIn:
 		SetLabel(TEXT("Txt_Subtitle"), TEXT("Log in with the account your instructor gave you."));
 		SetLabel(TEXT("Txt_Login"), TEXT("LOG IN"));
+		SetLabel(TEXT("Txt_Continue"), TEXT("MANAGE USERS"));
 		break;
 	case EPage::SignedIn:
 		SetLabel(TEXT("Txt_Subtitle"), FString::Printf(TEXT("Logged in \u00B7 %s"), Accounts->IsInstructor() ? TEXT("Instructor") : TEXT("Trainee")));
@@ -488,24 +489,29 @@ void UTSLoginWidget::NotifyLogin()
 		OnLogin.Broadcast();
 		break;
 	case EPage::LogIn:
-	{
-		UTSAccountSubsystem* Accounts = GetAccounts();
-		const ETSAccountResult Result = Accounts->SignIn(PlayerNameTextBox->GetText().ToString(), PasswordBox->GetText().ToString());
-		if (Result != ETSAccountResult::Ok)
+		if (SignInFromFields())
 		{
-			PasswordBox->SetText(FText::GetEmpty());
-			ShowMessage(UTSAccountSubsystem::Describe(Result), true);
-			return;
-		}
-		ShowPage(EPage::SignedIn);
-		// A trainee has nothing to choose here. An instructor may want MANAGE USERS first.
-		if (!Accounts->IsInstructor())
-		{
-			OnLogin.Broadcast();
+			ShowPage(EPage::SignedIn);
+			// A trainee has nothing to choose here. An instructor may want MANAGE USERS first.
+			if (!GetAccounts()->IsInstructor())
+			{
+				OnLogin.Broadcast();
+			}
 		}
 		break;
 	}
+}
+
+bool UTSLoginWidget::SignInFromFields()
+{
+	const ETSAccountResult Result = GetAccounts()->SignIn(PlayerNameTextBox->GetText().ToString(), PasswordBox->GetText().ToString());
+	if (Result != ETSAccountResult::Ok)
+	{
+		PasswordBox->SetText(FText::GetEmpty());
+		ShowMessage(UTSAccountSubsystem::Describe(Result), true);
+		return false;
 	}
+	return true;
 }
 
 void UTSLoginWidget::NotifyContinue()
@@ -517,7 +523,24 @@ void UTSLoginWidget::NotifyContinue()
 		return;
 	}
 
-	if (Page == EPage::SignedIn && GetAccounts()->IsInstructor())
+	if (Page == EPage::LogIn)
+	{
+		// Managing users from the login screen still takes an instructor's name and password.
+		if (SignInFromFields())
+		{
+			if (GetAccounts()->IsInstructor())
+			{
+				ShowPage(EPage::Users);
+			}
+			else
+			{
+				GetAccounts()->SignOut();
+				ShowPage(EPage::LogIn);
+				ShowMessage(FText::FromString(TEXT("Only an instructor can manage users.")), true);
+			}
+		}
+	}
+	else if (Page == EPage::SignedIn && GetAccounts()->IsInstructor())
 	{
 		ShowPage(EPage::Users);
 	}

@@ -7,6 +7,7 @@ Part of the project notes; the hard rules in the root [CLAUDE.md](../../CLAUDE.m
 ## Using it
 1. First start on a PC: the login screen asks for the **first instructor** (name + password). There is no default password.
 2. Instructor: LOG IN, then CONTINUE, or MANAGE USERS to add a user, set a new password or remove someone.
+   MANAGE USERS is also on the log-in page once a user exists: type an instructor's name and password, then press it. A trainee is refused.
 3. Trainee: LOG IN goes straight to the session list. The user's name is the name everybody sees in the crew console.
 4. LOG OUT is on the login screen and at the top of the session list. A login lasts through map changes until then or until quitting.
 

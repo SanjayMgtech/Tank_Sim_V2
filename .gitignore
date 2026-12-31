@@ -91,3 +91,5 @@ DerivedDataCache/*
 
 # Ultra Dynamic Sky (marketplace content, 570+ MB) - copied in locally on each PC, like UIWS
 /Content/UltraDynamicSky
+Content/TankSimulation/Terrain/Plants/Meshes/jacaranda_tree/jacaranda_tree_2k.uasset
+Content/TankSimulation/Maps/Sumerpur.umap
