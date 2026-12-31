@@ -8,8 +8,6 @@
 #include "GameFramework/Actor.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 
-const FName UTSTankGroundComponent::WaterTag(TEXT("TSWater"));
-
 const FTSGroundSurface* UTSGroundSurfaceSet::Find(const UPhysicalMaterial* Material) const
 {
 	return Material ? Surfaces.FindByPredicate([Material](const FTSGroundSurface& S) { return S.PhysicalMaterial == Material; }) : nullptr;
@@ -21,14 +19,10 @@ UTSTankGroundComponent::UTSTankGroundComponent()
 	PrimaryComponentTick.TickGroup = TG_PrePhysics;
 }
 
-float UTSTankGroundComponent::ComputeResistanceNewtons(float MassKg, float RollingResistance, float SpeedCmS, float WaterDepthCm,
-	float DragCoefficient, float HullWidthCm, float HullHeightCm)
+float UTSTankGroundComponent::ComputeRollingNewtons(float MassKg, float RollingResistance, float SpeedCmS)
 {
-	const float Speed = FMath::Abs(SpeedCmS) * 0.01f;
 	// Fades in over the first 0.3 m/s, so a standing tank is not pushed about.
-	const float Rolling = MassKg * 9.81f * RollingResistance * FMath::Min(Speed / 0.3f, 1.f);
-	const float WetArea = HullWidthCm * FMath::Clamp(WaterDepthCm, 0.f, HullHeightCm) * 0.0001f;
-	return Rolling + 0.5f * 1000.f * DragCoefficient * WetArea * Speed * Speed;
+	return MassKg * 9.81f * RollingResistance * FMath::Min(FMath::Abs(SpeedCmS) * 0.01f / 0.3f, 1.f);
 }
 
 void UTSTankGroundComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
@@ -48,7 +42,6 @@ void UTSTankGroundComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	if (CheckCountdown <= 0.f)
 	{
 		CheckCountdown = 0.1f;
-		ReadWater();
 		ReadPlants();
 	}
 
@@ -59,14 +52,19 @@ void UTSTankGroundComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	}
 	const FVector Forward = Tank->GetActorForwardVector();
 	const float Speed = FVector::DotProduct(Hull->GetPhysicsLinearVelocity(), Forward);
-	const float Mass = Hull->GetMass();
-	float Newtons = ComputeResistanceNewtons(Mass, RollingResistance + FMath::Min(PlantsUnderHull * ResistancePerPlant, MaxPlantResistance), Speed, WaterDepthCm, WaterDragCoefficient, HullWidthCm, HullHeightCm);
-	// Never more than would stop the tank this frame, or it would push it backwards.
-	Newtons = FMath::Min(Newtons, Mass * FMath::Abs(Speed) * 0.01f / DeltaTime * 0.5f);
-	if (Newtons > 1.f)
+	const float Resistance = RollingResistance + FMath::Min(PlantsUnderHull * ResistancePerPlant, MaxPlantResistance);
+	ResistMovement(*Hull, Forward, ComputeRollingNewtons(Hull->GetMass(), Resistance, Speed), DeltaTime);
+}
+
+void UTSTankGroundComponent::ResistMovement(UPrimitiveComponent& Hull, const FVector& Forward, float Newtons, float DeltaTime)
+{
+	const float Speed = FVector::DotProduct(Hull.GetPhysicsLinearVelocity(), Forward);
+	// Never more than half of what would stop the tank this frame: ground and water together must not push it backwards.
+	const float Allowed = FMath::Min(Newtons, Hull.GetMass() * FMath::Abs(Speed) * 0.01f / DeltaTime * 0.5f);
+	if (Allowed > 1.f)
 	{
 		// Unreal's unit of force is kg cm/s2.
-		Hull->AddForce(Forward * (-FMath::Sign(Speed) * Newtons * 100.f));
+		Hull.AddForce(Forward * (-FMath::Sign(Speed) * Allowed * 100.f));
 	}
 }
 
@@ -104,32 +102,6 @@ void UTSTankGroundComponent::ReadGround(const UChaosWheeledVehicleMovementCompon
 		{
 			Most = Vote.Value;
 			SurfaceName = Vote.Key;
-		}
-	}
-}
-
-void UTSTankGroundComponent::ReadWater()
-{
-	WaterDepthCm = 0.f;
-	const AActor* Tank = GetOwner();
-	const UPrimitiveComponent* Hull = Cast<UPrimitiveComponent>(Tank->GetRootComponent());
-	const UWorld* World = GetWorld();
-
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(TSTankGroundWater), false, Tank);
-	TArray<AActor*> Attached;
-	Tank->GetAttachedActors(Attached, true, true);
-	Params.AddIgnoredActors(Attached);
-
-	// The tracks' underside is the bottom of the hull bounds; two probes, bow and stern, so a tank half in is half held.
-	const FBoxSphereBounds Local = Hull->CalcLocalBounds();
-	for (const float End : {0.6f, -0.6f})
-	{
-		const FVector Track = Hull->GetComponentTransform().TransformPosition(Local.Origin + FVector(Local.BoxExtent.X * End, 0.f, -Local.BoxExtent.Z));
-		FHitResult Hit;
-		if (World->LineTraceSingleByChannel(Hit, Track + FVector(0.f, 0.f, 1500.f), Track - FVector(0.f, 0.f, 50.f), ECC_Visibility, Params)
-			&& Hit.GetActor() && Hit.GetActor()->ActorHasTag(WaterTag))
-		{
-			WaterDepthCm += FMath::Max(Hit.ImpactPoint.Z - Track.Z, 0.f) * 0.5f;
 		}
 	}
 }

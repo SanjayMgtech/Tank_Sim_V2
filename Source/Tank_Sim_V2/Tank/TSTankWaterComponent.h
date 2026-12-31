@@ -1,14 +1,16 @@
-// Tank <-> UIWS water: splashes where the hull meets the water, and a lower speed cap while wading.
+// Tank <-> water, the only place water affects a tank: drag that grows with depth and speed, and splashes where the
+// hull meets the surface. Water is a UIWS water body, or any actor tagged TSWater that blocks only Visibility.
 //
-// UIWS (Plugins/UIWS, gitignored) is reached by REFLECTION only - class path and function name - so this
-// module still compiles and runs on a machine without the plugin; the component just logs once and
-// switches itself off. Ripples are NOT done here: UIWS draws them from CustomDepth, which the plugin's own
-// UIWSInteractor component turns on for the tank's meshes. Add both components to the tank Blueprint.
+// UIWS (Plugins/UIWS, gitignored) is reached by REFLECTION only - class path and names - so this module still
+// compiles and runs on a machine without the plugin: only the splashes are missing then. Ripples are NOT done here:
+// UIWS draws them from CustomDepth, which the plugin's own UIWSInteractor component turns on for the tank's meshes.
 #pragma once
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "TSTankWaterComponent.generated.h"
+
+class UNiagaraSystem;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FTSOnTankWaterStateChanged, bool, bInWater);
 
@@ -21,16 +23,20 @@ public:
 	UTSTankWaterComponent();
 
 	virtual void BeginPlay() override;
-	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
-	// Top speed while in water, as a fraction of the tank's own MaxSpeedKMH (0.6 = 60%).
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tank Simulation|Water", meta = (ClampMin = "0.05", ClampMax = "1.0"))
-	float WaterSpeedMultiplier = 0.6f;
+	// Any actor with this tag is a water surface; it must block the Visibility channel and nothing else.
+	static const FName WaterTag;
 
-	// Name of the Blueprint speed-cap variable ThrottleControl reads.
-	UPROPERTY(EditAnywhere, Category = "Tank Simulation|Water")
-	FName MaxSpeedVariableName = TEXT("MaxSpeedKMH");
+	// Drag of the hull and tracks pushed through water, for the submerged part of the front.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tank Simulation|Water", meta = (ClampMin = "0.0"))
+	float WaterDragCoefficient = 1.1f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tank Simulation|Water", meta = (ClampMin = "1.0"))
+	float HullWidthCm = 340.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tank Simulation|Water", meta = (ClampMin = "1.0"))
+	float HullHeightCm = 220.f;
 
 	// How often (seconds) the hull probes for water.
 	UPROPERTY(EditAnywhere, Category = "Tank Simulation|Water", meta = (ClampMin = "0.02"))
@@ -54,7 +60,7 @@ public:
 
 	// Multiplies the strength passed to UIWS. UIWS lerps its effect scale by strength and the lerp
 	// extrapolates, so values above 1 make tank-sized splashes from a character-sized effect.
-	UPROPERTY(EditAnywhere, Category = "Tank Simulation|Water|Splash", meta = (ClampMin = "0.0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tank Simulation|Water|Splash", meta = (ClampMin = "0.0"))
 	float SplashStrengthScale = 3.f;
 
 	// Splash strength of the trailing pair of probes relative to the leading (bow) pair.
@@ -64,20 +70,31 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Tank Simulation|Water")
 	bool IsInWater() const { return bInWater; }
 
+	// Water above the bottom of the tracks, averaged over the four track corners.
+	UFUNCTION(BlueprintPure, Category = "Tank Simulation|Water")
+	float GetWaterDepthCm() const { return WaterDepthCm; }
+
+	// Force (N) against the movement. Static so the numbers can be tested without a tank.
+	static float ComputeDragNewtons(float SpeedCmS, float DepthCm, float DragCoefficient, float WidthCm, float HeightCm);
+
 	UPROPERTY(BlueprintAssignable, Category = "Tank Simulation|Water")
 	FTSOnTankWaterStateChanged OnWaterStateChanged;
 
 private:
 	struct FProbeHit
 	{
+		// Null for a TSWater surface: only UIWS bodies have a splash function of their own.
 		TWeakObjectPtr<AActor> WaterBody;
 		FVector Location = FVector::ZeroVector;
+		float DepthCm = 0.f;
 		bool bLeading = false;
 	};
 
 	void ProbeWater(TArray<FProbeHit>& OutHits) const;
 	void SetInWater(bool bNewInWater);
-	void ApplySpeedCap(bool bWet);
+	void ApplyDrag(float DeltaTime) const;
+	void SplashOnHits(float DeltaTime);
+	void SplashOnSurface(const FVector& Location, const FVector& Velocity, float Strength) const;
 	void Splash(AActor* WaterBody, const FVector& Location, const FVector& Velocity, float Strength) const;
 
 	UPROPERTY(Transient)
@@ -86,8 +103,17 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UFunction> SplashFunction;
 
+	// The plugin's own splash effect and sizes, for water that is not a UIWS body.
+	UPROPERTY(Transient)
+	TObjectPtr<UNiagaraSystem> SurfaceSplashEffect;
+
+	FName SplashVelocityParameter;
+	float SplashScaleMin = 0.f;
+	float SplashScaleMax = 0.f;
+
+	TArray<FProbeHit> LastHits;
+	float WaterDepthCm = 0.f;
+	float CheckCountdown = 0.f;
 	bool bInWater = false;
-	bool bHaveBaseMaxSpeed = false;
-	double BaseMaxSpeed = 0.0;
 	float SplashCooldown = 0.f;
 };

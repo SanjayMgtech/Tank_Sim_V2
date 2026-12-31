@@ -21,6 +21,8 @@ public class Tank_Sim_V2 : ModuleRules
 			// IPlatformInputDeviceMapper, for the steering wheel keys.
 			"ApplicationCore",
 			"UMG",
+			// Splashes (Tank/TSTankWaterComponent).
+			"Niagara",
 			"Sockets",
 			"OnlineSubsystem",
 			"OnlineSubsystemUtils",

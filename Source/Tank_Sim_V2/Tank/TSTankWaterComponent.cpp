@@ -1,9 +1,13 @@
 #include "Tank/TSTankWaterComponent.h"
 
+#include "Tank/TSTankGroundComponent.h"
 #include "Misc/App.h"
 #include "Components/PrimitiveComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "NiagaraComponent.h"
+#include "NiagaraFunctionLibrary.h"
+#include "NiagaraSystem.h"
 #include "UObject/UnrealType.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogTSTankWater, Log, All);
@@ -13,12 +17,21 @@ namespace
 	// UIWS is an optional, gitignored plugin, so it is named here and never linked.
 	const TCHAR* UIWSWaterBodyClassPath = TEXT("/Script/UIWS.UIWSWaterBody");
 	const FName UIWSSplashFunctionName(TEXT("SplashAtlocation"));
+
+	float ReadFloat(const UObject& Object, const TCHAR* Name, float Fallback)
+	{
+		const FNumericProperty* Prop = FindFProperty<FNumericProperty>(Object.GetClass(), Name);
+		return Prop ? Prop->GetFloatingPointPropertyValue(Prop->ContainerPtrToValuePtr<void>(&Object)) : Fallback;
+	}
 }
+
+const FName UTSTankWaterComponent::WaterTag(TEXT("TSWater"));
 
 UTSTankWaterComponent::UTSTankWaterComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
 	PrimaryComponentTick.bStartWithTickEnabled = true;
+	PrimaryComponentTick.TickGroup = TG_PrePhysics;
 }
 
 void UTSTankWaterComponent::BeginPlay()
@@ -28,50 +41,84 @@ void UTSTankWaterComponent::BeginPlay()
 	WaterBodyClass = FindObject<UClass>(nullptr, UIWSWaterBodyClassPath);
 	if (!WaterBodyClass)
 	{
-		UE_LOG(LogTSTankWater, Log, TEXT("%s: UIWS plugin not loaded - tank water effects disabled."), *GetNameSafe(GetOwner()));
-		SetComponentTickEnabled(false);
+		UE_LOG(LogTSTankWater, Log, TEXT("%s: UIWS plugin not loaded - water slows the tank but makes no splashes."), *GetNameSafe(GetOwner()));
 		return;
 	}
 
 	SplashFunction = WaterBodyClass->FindFunctionByName(UIWSSplashFunctionName);
 	if (!SplashFunction)
 	{
-		UE_LOG(LogTSTankWater, Warning, TEXT("UIWSWaterBody has no %s - splashes disabled, the speed cap still works."),
+		UE_LOG(LogTSTankWater, Warning, TEXT("UIWSWaterBody has no %s - UIWS water makes no splashes."),
 			*UIWSSplashFunctionName.ToString());
 	}
 
-	// The speed cap lives in the Blueprint (ThrottleControl reads it), so it is reached by name.
-	if (const FNumericProperty* Prop = FindFProperty<FNumericProperty>(GetOwner()->GetClass(), MaxSpeedVariableName))
+	const UObject* Defaults = WaterBodyClass->GetDefaultObject();
+	if (const FObjectProperty* Effect = FindFProperty<FObjectProperty>(WaterBodyClass, TEXT("DefaultNiagaraSplashEffect")))
 	{
-		BaseMaxSpeed = Prop->GetFloatingPointPropertyValue(Prop->ContainerPtrToValuePtr<void>(GetOwner()));
-		bHaveBaseMaxSpeed = true;
+		SurfaceSplashEffect = Cast<UNiagaraSystem>(Effect->GetObjectPropertyValue_InContainer(Defaults));
 	}
-	else
+	if (const FNameProperty* Parameter = FindFProperty<FNameProperty>(WaterBodyClass, TEXT("SplashVelocityNiagaraParamName")))
 	{
-		UE_LOG(LogTSTankWater, Warning, TEXT("%s has no numeric variable '%s' - the tank will not slow down in water."),
-			*GetNameSafe(GetOwner()), *MaxSpeedVariableName.ToString());
+		SplashVelocityParameter = Parameter->GetPropertyValue_InContainer(Defaults);
 	}
-
-	SetComponentTickInterval(CheckInterval);
+	SplashScaleMin = ReadFloat(*Defaults, TEXT("InteractionEffectScaleMin"), 0.3f);
+	SplashScaleMax = ReadFloat(*Defaults, TEXT("InteractionEffectScaleMax"), 0.8f);
+	if (!SurfaceSplashEffect)
+	{
+		UE_LOG(LogTSTankWater, Warning, TEXT("UIWSWaterBody has no default splash effect - %s water makes no splashes."), *WaterTag.ToString());
+	}
 }
 
-void UTSTankWaterComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+float UTSTankWaterComponent::ComputeDragNewtons(float SpeedCmS, float DepthCm, float DragCoefficient, float WidthCm, float HeightCm)
 {
-	ApplySpeedCap(false);
-	Super::EndPlay(EndPlayReason);
+	const float Speed = SpeedCmS * 0.01f;
+	const float WetArea = WidthCm * FMath::Clamp(DepthCm, 0.f, HeightCm) * 0.0001f;
+	return 0.5f * 1000.f * DragCoefficient * WetArea * Speed * Speed;
 }
 
 void UTSTankWaterComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
-	TArray<FProbeHit> Hits;
-	ProbeWater(Hits);
-	SetInWater(Hits.Num() > 0);
+	CheckCountdown -= DeltaTime;
+	if (CheckCountdown <= 0.f)
+	{
+		CheckCountdown = CheckInterval;
+		LastHits.Reset();
+		ProbeWater(LastHits);
+		// Every corner counts a quarter, so a tank half in is half held.
+		WaterDepthCm = 0.f;
+		for (const FProbeHit& Hit : LastHits)
+		{
+			WaterDepthCm += Hit.DepthCm * 0.25f;
+		}
+		SetInWater(LastHits.Num() > 0);
+	}
 
+	ApplyDrag(DeltaTime);
+	SplashOnHits(DeltaTime);
+}
+
+void UTSTankWaterComponent::ApplyDrag(float DeltaTime) const
+{
+	// The server simulates the tank; everyone else is shown the result.
+	const AActor* Tank = GetOwner();
+	UPrimitiveComponent* Hull = Cast<UPrimitiveComponent>(Tank->GetRootComponent());
+	if (!bInWater || DeltaTime <= 0.f || !Tank->HasAuthority() || !Hull || !Hull->IsSimulatingPhysics())
+	{
+		return;
+	}
+	const FVector Forward = Tank->GetActorForwardVector();
+	const float Speed = FVector::DotProduct(Hull->GetPhysicsLinearVelocity(), Forward);
+	UTSTankGroundComponent::ResistMovement(*Hull, Forward,
+		ComputeDragNewtons(Speed, WaterDepthCm, WaterDragCoefficient, HullWidthCm, HullHeightCm), DeltaTime);
+}
+
+void UTSTankWaterComponent::SplashOnHits(float DeltaTime)
+{
 	SplashCooldown -= DeltaTime;
 	// UIWS uses the spawned effect without a null check, and nothing spawns under -nullrhi.
-	if (Hits.Num() == 0 || !SplashFunction || SplashCooldown > 0.f || !FApp::CanEverRender())
+	if (LastHits.Num() == 0 || SplashCooldown > 0.f || !FApp::CanEverRender())
 	{
 		return;
 	}
@@ -88,12 +135,23 @@ void UTSTankWaterComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 
 	// UIWS's own overlap splash flips Z so the spray goes up; do the same.
 	const FVector SplashVelocity(Velocity.X, Velocity.Y, FMath::Abs(Velocity.Z) + Speed * 0.25f);
-	for (const FProbeHit& Hit : Hits)
+	for (const FProbeHit& Hit : LastHits)
 	{
 		const float Strength = SpeedAlpha * SplashStrengthScale * (Hit.bLeading ? 1.f : TrailingSplashFraction);
-		if (Strength > 0.f && Hit.WaterBody.IsValid())
+		if (Strength <= 0.f)
 		{
-			Splash(Hit.WaterBody.Get(), Hit.Location, SplashVelocity, Strength);
+			continue;
+		}
+		if (AActor* WaterBody = Hit.WaterBody.Get())
+		{
+			if (SplashFunction)
+			{
+				Splash(WaterBody, Hit.Location, SplashVelocity, Strength);
+			}
+		}
+		else
+		{
+			SplashOnSurface(Hit.Location, SplashVelocity, Strength);
 		}
 	}
 }
@@ -112,6 +170,7 @@ void UTSTankWaterComponent::ProbeWater(TArray<FProbeHit>& OutHits) const
 	const FBoxSphereBounds Local = Hull->CalcLocalBounds();
 	const FTransform& HullXf = Hull->GetComponentTransform();
 	const FVector Ext = Local.BoxExtent;
+	const float HullHeight = 2.f * Ext.Z * HullXf.GetScale3D().Z;
 	const float ForwardSpeed = FVector::DotProduct(Owner->GetVelocity(), Owner->GetActorForwardVector());
 	const float LeadingSign = ForwardSpeed >= 0.f ? 1.f : -1.f;
 
@@ -124,21 +183,28 @@ void UTSTankWaterComponent::ProbeWater(TArray<FProbeHit>& OutHits) const
 	{
 		for (const float YSign : {1.f, -1.f})
 		{
-			const FVector LocalPoint = Local.Origin + FVector(XSign * Ext.X * ProbeFootprint, YSign * Ext.Y * ProbeFootprint, 0.f);
+			const FVector LocalPoint = Local.Origin + FVector(XSign * Ext.X * ProbeFootprint, YSign * Ext.Y * ProbeFootprint, -Ext.Z);
+			// The underside of the track.
 			const FVector Point = HullXf.TransformPosition(LocalPoint);
 			// Start well above the hull: a trace starting INSIDE the water volume would not see its surface,
 			// and the hull can sit fully under water in a deep pond.
-			const FVector Start(Point.X, Point.Y, Point.Z + Ext.Z * HullXf.GetScale3D().Z + 1000.f);
-			const FVector End(Point.X, Point.Y, Point.Z - Ext.Z * HullXf.GetScale3D().Z - 100.f);
+			const FVector Start(Point.X, Point.Y, Point.Z + HullHeight + 1000.f);
+			const FVector End(Point.X, Point.Y, Point.Z);
 
 			// Visibility, as everywhere in this project (WarZone's foliage volume is WorldStatic). The UIWS
 			// surface and volume both block Visibility, so the first hit is water if the water is above ground.
 			FHitResult Hit;
 			if (World->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params)
-				&& Hit.GetActor() && Hit.GetActor()->IsA(WaterBodyClass))
+				&& Hit.GetActor())
 			{
+				const bool bUIWSBody = WaterBodyClass && Hit.GetActor()->IsA(WaterBodyClass);
+				if (!bUIWSBody && !Hit.GetActor()->ActorHasTag(WaterTag))
+				{
+					continue;
+				}
 				FProbeHit& Out = OutHits.AddDefaulted_GetRef();
-				Out.WaterBody = Hit.GetActor();
+				Out.WaterBody = bUIWSBody ? Hit.GetActor() : nullptr;
+				Out.DepthCm = Hit.ImpactPoint.Z - Point.Z;
 				Out.Location = Hit.ImpactPoint;
 				Out.bLeading = (XSign == LeadingSign);
 			}
@@ -153,22 +219,17 @@ void UTSTankWaterComponent::SetInWater(bool bNewInWater)
 		return;
 	}
 	bInWater = bNewInWater;
-	ApplySpeedCap(bInWater);
 	UE_LOG(LogTSTankWater, Verbose, TEXT("%s %s water"), *GetNameSafe(GetOwner()), bInWater ? TEXT("entered") : TEXT("left"));
 	OnWaterStateChanged.Broadcast(bInWater);
 }
 
-void UTSTankWaterComponent::ApplySpeedCap(bool bWet)
+void UTSTankWaterComponent::SplashOnSurface(const FVector& Location, const FVector& Velocity, float Strength) const
 {
-	AActor* Owner = GetOwner();
-	if (!bHaveBaseMaxSpeed || !Owner)
+	// The same effect, size and speed UIWS gives a splash on its own water.
+	if (UNiagaraComponent* Effect = SurfaceSplashEffect ? UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, SurfaceSplashEffect, Location,
+		FRotator::ZeroRotator, FVector(FMath::Lerp(SplashScaleMin, SplashScaleMax, Strength))) : nullptr)
 	{
-		return;
-	}
-	if (const FNumericProperty* Prop = FindFProperty<FNumericProperty>(Owner->GetClass(), MaxSpeedVariableName))
-	{
-		Prop->SetFloatingPointPropertyValue(Prop->ContainerPtrToValuePtr<void>(Owner),
-			bWet ? BaseMaxSpeed * WaterSpeedMultiplier : BaseMaxSpeed);
+		Effect->SetVariableVec3(SplashVelocityParameter, Velocity);
 	}
 }
 

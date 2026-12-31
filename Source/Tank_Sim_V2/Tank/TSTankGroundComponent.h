@@ -41,8 +41,9 @@ public:
 	const FTSGroundSurface* Find(const UPhysicalMaterial* Material) const;
 };
 
-// Makes soft ground and water slow the tank. Reads what each road wheel stands on, then pushes back against the
-// movement on the server. Ground that is not in SurfaceSet changes nothing. Notes: docs/claude/terrain.md.
+// Makes soft ground and plants slow the tank. Reads what each road wheel stands on, then pushes back against the
+// movement on the server. Ground that is not in SurfaceSet changes nothing. Water is UTSTankWaterComponent's job.
+// Notes: docs/claude/terrain.md.
 UCLASS(ClassGroup = (TankSimulation), meta = (BlueprintSpawnableComponent))
 class UTSTankGroundComponent : public UActorComponent
 {
@@ -51,21 +52,12 @@ class UTSTankGroundComponent : public UActorComponent
 public:
 	UTSTankGroundComponent();
 
-	// Any actor with this tag is a water surface; it must block the Visibility channel and nothing else.
-	static const FName WaterTag;
-
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tank Simulation|Ground")
 	TObjectPtr<UTSGroundSurfaceSet> SurfaceSet;
 
-	// Drag of the hull and tracks pushed through water, for the submerged part of the front.
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tank Simulation|Water", meta = (ClampMin = "0.0"))
-	float WaterDragCoefficient = 1.1f;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tank Simulation|Water", meta = (ClampMin = "1.0"))
+	// How wide a strip under the tank is searched for plants.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tank Simulation|Ground", meta = (ClampMin = "1.0"))
 	float HullWidthCm = 340.f;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tank Simulation|Water", meta = (ClampMin = "1.0"))
-	float HullHeightCm = 220.f;
 
 	// Extra resistance, as a share of the weight, for each bush or small tree under the hull.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tank Simulation|Ground", meta = (ClampMin = "0.0"))
@@ -84,27 +76,24 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Tank Simulation|Ground")
 	float GetTurnGrip() const { return TurnGrip; }
 
-	UFUNCTION(BlueprintPure, Category = "Tank Simulation|Water")
-	float GetWaterDepthCm() const { return WaterDepthCm; }
-
 	UFUNCTION(BlueprintPure, Category = "Tank Simulation|Ground")
 	int32 GetPlantsUnderHull() const { return PlantsUnderHull; }
 
 	// Force (N) against the movement. Static so the numbers can be tested without a tank.
-	static float ComputeResistanceNewtons(float MassKg, float RollingResistance, float SpeedCmS, float WaterDepthCm,
-		float DragCoefficient, float HullWidthCm, float HullHeightCm);
+	static float ComputeRollingNewtons(float MassKg, float RollingResistance, float SpeedCmS);
+
+	// Pushes the hull against its own forward or backward movement for one frame. Used for ground and for water.
+	static void ResistMovement(UPrimitiveComponent& Hull, const FVector& Forward, float Newtons, float DeltaTime);
 
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
 private:
 	void ReadGround(const UChaosWheeledVehicleMovementComponent& Move);
-	void ReadWater();
 	void ReadPlants();
 
 	FName SurfaceName;
 	float RollingResistance = 0.f;
 	float TurnGrip = 1.f;
-	float WaterDepthCm = 0.f;
 	int32 PlantsUnderHull = 0;
 	float CheckCountdown = 0.f;
 };
