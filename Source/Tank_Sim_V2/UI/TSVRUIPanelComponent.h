@@ -7,7 +7,7 @@
 //
 // WHERE IT LIVES, AND WHY THAT IS THE PAWN
 // On the crew PAWN, not on the tank. The pawn is already attached to its crew seat by
-// UTSCrewStationComponent / ATSVRPawn, so a panel parented to the pawn rides the seat for free -
+// ATSCrewPawn, so a panel parented to the pawn rides the seat for free -
 // and rides the turret too, for the Gunner and Commander whose seats are socketed to it. Putting it
 // on the tank would mean duplicating the seat lookup and would leave a player with no panel until
 // they were seated, which breaks the menu case entirely.

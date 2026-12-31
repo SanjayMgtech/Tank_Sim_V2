@@ -29,7 +29,7 @@ COPERNICUS by the European Union and ESA", "(c) OpenStreetMap contributors (ODbL
 - **Grip**: the `Friction` of the physical material (`PM_*`). 0.7 is the engine default the tanks were tuned on.
 - **RollingResistance**: extra drag, as a fraction of the tank's weight.
 - **TurnGrip**: multiplies the steering grip limit.
-- **Water**: drag from depth and speed. The water meshes carry the actor tag `TSWater`.
+- **Water** is not here: `UTSTankWaterComponent` does it, see [interior/tank-water.md](interior/tank-water.md). The water meshes carry the actor tag `TSWater`.
 - **Bushes and small trees**: the tank drives over them and each one slows it. Big trees and boulders block.
 - **Houses** block with exact collision. Poles and rails do not block.
 - Ground that is not in the asset (WarZone, Tundra, Desert) changes nothing.

@@ -23,7 +23,7 @@ The hard rules in the root [CLAUDE.md](../../../CLAUDE.md) apply. Replaces the o
 | [vr-hands.md](vr-hands.md) | hand meshes, finger poses, poke, hand tracking, haptics, the held hand, context-priority trap |
 | [crew-stations.md](crew-stations.md) | seats and stations, turret attach, station view captures (cost contract), VR gunner aim |
 | [crew-input.md](crew-input.md) | role input contexts, UE 5.7 IMC trap, `bRequiresControllerForInputs`, test traps |
-| [tank-water.md](tank-water.md) | UIWS water: splashes, ripples, speed cap |
+| [tank-water.md](tank-water.md) | Water on every map: slowing by depth, splashes, ripples |
 
 Related elsewhere: [vr.md](../vr.md) (play modes, XR bindings), [commander-screen.md](../commander-screen.md),
 [testing.md](../testing.md) (`TankSim.*`, two-process runs), [ui-style.md](../ui-style.md).

@@ -54,8 +54,8 @@ protected:
 	// Needed because a pointer often belongs on a NATIVE component (ATSVRPawn creates LeftHand and
 	// RightHand in C++), and the Blueprint tooling cannot re-parent an SCS component onto a native
 	// one - the same limitation that put the turret crew seats in AttachTurretCrewSeats. Leave it
-	// None to keep whatever parent the Blueprint authored, which is what BP_XRPawn does (its motion
-	// controllers are SCS, so it parents them in the editor).
+	// None to keep whatever parent the Blueprint authored, for a pawn whose motion
+	// controllers are SCS and parented in the editor.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tank Simulation|VR UI")
 	FName AttachToComponentName;
 
