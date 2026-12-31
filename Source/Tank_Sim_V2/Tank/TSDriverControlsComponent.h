@@ -13,7 +13,8 @@
 // Server decides, everyone sees. Moving parts are Blueprint components (all optional), found by name: DriverPart_<Clutch,
 // Brake, Fuel, GearLever, BrakeLatch, Horn, TurnSwitch, HandThrottle, DomeSwitch>, each travelling to its sibling scene
 // component DriverPart_<name>_Worked. Also by name: GyroDrum (turned), TurnLamp_<Left|Right|Switch>* (blink),
-// DomeLamp* (glow) and the light component DriverDomeLight.
+// DomeLamp* (glow) and the light component DriverDomeLight. DriverPart_GearLever_Notch: the lever at rest, leaned into its
+// notch; the lever leaves the notch, runs along the plate and drops into the next one.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -42,7 +43,8 @@ enum class ETSDriverControl : uint8
 	HandThrottle,	// value is added to the setting, 0..1
 	DomeLight,		// toggles
 	GyroSet,		// value in mils is added to the reading
-	SelectGear		// value is the gear, -1..7, from a gear lever that jumps between them. Takes the automatic gearbox out
+	SelectGear,		// value is the gear, -1..7, from a gear lever that jumps between them. Takes the automatic gearbox out
+	BrakePedal		// value 0 (up) .. 1 (down): only where the pedal is shown. Braking itself comes with the drive input
 };
 
 UENUM()
@@ -116,6 +118,18 @@ public:
 	static bool IsDownshiftLocked(int32 Gear, float EngineRpmInGear, float LockRpm);
 	static ETSDriverControlResult ComputeShift(int32 Gear, int32 Wanted, int32 NumForwardGears, float Clutch, bool bLocked);
 
+	// Pure, tested. The lever's way between two notches (0 = reverse .. 8 = 7th): out of the notch, along the plate, in again.
+	// OutSeat: 1 = fully in the notch, 0 = in the open lane. A change may start half way through another one.
+	static void ComputeLeverPose(float FromNotch, float FromSeat, float ToNotch, float Seconds, float& OutNotch, float& OutSeat);
+
+	// Pure, tested. How far down the fuel and brake pedals are shown. BrakeFoot: see ETSDriverControl::BrakePedal; without it
+	// (keyboard, VR) the drive input is all there is.
+	static void ComputeShownPedals(float DriveForward, float DriveBack, float BrakeFoot, bool bAutoReverse, bool bParked, float& OutFuel, float& OutBrake);
+
+	// Pure, tested. The gear the lever shows with automatic gears. Braked to a stop, the gearbox already takes the first
+	// gear of the other direction; the lever shows neutral until the driver asks for power.
+	static int32 ComputeShownAutoGear(int32 EngineGear, float ForwardSpeedCm, float Drive, int32 Shown);
+
 	// Where a hand takes hold of a part, in the world: its child DriverPart_<name>_Grab, or the part itself. False when
 	// the tank has no such part.
 	bool GetPartGrabLocation(FName PartName, FVector& OutLocation) const;
@@ -125,6 +139,9 @@ public:
 
 	// The selector notch a hand holding the knob is at.
 	int32 GetGearAtHand(const FVector& HandLocation) const;
+
+	// This machine only: a VR hand has the lever, so its movement must keep up with the hand.
+	void SetGearLeverHeld(bool bHeld) { bGearLeverHeld = bHeld; }
 
 	static const FName PartGearLever;
 	static const FName PartBrakeLatch;
@@ -172,6 +189,7 @@ private:
 	void FindParts();
 	USceneComponent* GetPart(FName PartName) const;
 	void MovePart(FName PartName, float Alpha, float DeltaTime);
+	void MoveGearLever(int32 Gear, float DeltaTime);
 	void UpdateTurnLamps();
 	void UpdateDomeLight();
 	bool IsLockedInGear(const UChaosWheeledVehicleMovementComponent& Move, int32 Gear) const;
@@ -182,6 +200,9 @@ private:
 
 	UPROPERTY(Replicated)
 	uint8 RepClutch = 0;
+
+	UPROPERTY(Replicated)
+	uint8 RepBrakePedal = 0;
 
 	UPROPERTY(Replicated)
 	int8 GearLever = 0;
@@ -232,4 +253,14 @@ private:
 
 	// Selector position shown with automatic gears.
 	int32 ShownAutoGear = 0;
+
+	// The lever's lean into a notch, from DriverPart_GearLever_Notch, and the change it is making.
+	FQuat LeverSeatTurn = FQuat::Identity;
+	float LeverFromNotch = 0.f;
+	float LeverFromSeat = 1.f;
+	float LeverNotch = 0.f;
+	float LeverSeat = 1.f;
+	float LeverSeconds = 0.f;
+	int32 LeverTarget = INDEX_NONE;
+	bool bGearLeverHeld = false;
 };

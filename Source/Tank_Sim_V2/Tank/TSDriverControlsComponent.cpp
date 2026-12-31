@@ -11,6 +11,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
 #include "Player/TSTankPlayerState.h"
+#include "Tank/TSTankControlComponent.h"
 #include "Tank/TSTankControllerBase.h"
 #include "Tank/TSTankCrewComponent.h"
 #include "Tank_Sim_V2.h"
@@ -23,6 +24,13 @@ namespace
 	const FString PartPrefix(TEXT("DriverPart_"));
 	const FString WorkedSuffix(TEXT("_Worked"));
 	const FString GrabSuffix(TEXT("_Grab"));
+	const FString NotchSuffix(TEXT("_Notch"));
+
+	// A gear change by hand, seconds (estimated): out of the notch, along the plate, into the next notch.
+	constexpr float LeverOutSeconds = 0.12f;
+	constexpr float LeverTravelSeconds = 0.14f;
+	constexpr float LeverSecondsPerNotch = 0.06f;
+	constexpr float LeverInSeconds = 0.14f;
 
 	// Reverse, neutral and seven forward gears.
 	constexpr float SelectorSteps = 8.f;
@@ -49,6 +57,7 @@ void UTSDriverControlsComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProp
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME(UTSDriverControlsComponent, RepClutch);
+	DOREPLIFETIME(UTSDriverControlsComponent, RepBrakePedal);
 	DOREPLIFETIME(UTSDriverControlsComponent, GearLever);
 	DOREPLIFETIME(UTSDriverControlsComponent, bManualGears);
 	DOREPLIFETIME(UTSDriverControlsComponent, bParkingBrake);
@@ -117,7 +126,7 @@ void UTSDriverControlsComponent::FindParts()
 			GyroDrum = Scene;
 			GyroRest = Scene->GetRelativeRotation().Quaternion();
 		}
-		if (Name.RemoveFromStart(PartPrefix) && !Name.EndsWith(WorkedSuffix) && !Name.EndsWith(GrabSuffix))
+		if (Name.RemoveFromStart(PartPrefix) && !Name.EndsWith(WorkedSuffix) && !Name.EndsWith(GrabSuffix) && !Name.EndsWith(NotchSuffix))
 		{
 			USceneComponent* const* Worked = Scenes.FindByPredicate(
 				[&](const USceneComponent* Other) { return Other->GetName() == PartPrefix + Name + WorkedSuffix; });
@@ -130,6 +139,19 @@ void UTSDriverControlsComponent::FindParts()
 			Part.Component = Scene;
 			Part.Rest = Scene->GetRelativeTransform();
 			Part.Worked = Worked ? (*Worked)->GetRelativeTransform() : Part.Rest;
+		}
+	}
+	if (const FPart* Lever = Parts.Find(PartGearLever))
+	{
+		const FString NotchName = PartPrefix + PartGearLever.ToString() + NotchSuffix;
+		if (USceneComponent* const* Notch = Scenes.FindByPredicate([&](const USceneComponent* Other) { return Other->GetName() == NotchName; }))
+		{
+			LeverSeatTurn = Lever->Rest.GetRotation().Inverse() * (*Notch)->GetRelativeRotation().Quaternion();
+		}
+		else
+		{
+			UE_LOG(LogTankSim, Warning, TEXT("[DriverControls] %s has no %s, so the gear lever slides along the plate without entering the notches."),
+				*GetNameSafe(GetOwner()), *NotchName);
 		}
 	}
 	if (Parts.IsEmpty())
@@ -249,6 +271,10 @@ ETSDriverControlResult UTSDriverControlsComponent::ApplyControl(ETSDriverControl
 		RepClutch = static_cast<uint8>(FMath::RoundToInt(FMath::Clamp(Value, 0.f, 1.f) * 255.f));
 		return ETSDriverControlResult::Done;
 
+	case ETSDriverControl::BrakePedal:
+		RepBrakePedal = static_cast<uint8>(FMath::RoundToInt(FMath::Clamp(Value, 0.f, 1.f) * 255.f));
+		return ETSDriverControlResult::Done;
+
 	case ETSDriverControl::Horn:
 		bHorn = Value > 0.5f;
 		OnRep_Horn();
@@ -326,6 +352,7 @@ void UTSDriverControlsComponent::SetManualGears(bool bManual, const UChaosWheele
 void UTSDriverControlsComponent::ResetControls()
 {
 	RepClutch = 0;
+	RepBrakePedal = 0;
 	GearLever = 0;
 	bManualGears = false;
 	bParkingBrake = false;
@@ -447,6 +474,80 @@ void UTSDriverControlsComponent::MovePart(FName PartName, float Alpha, float Del
 	Scene->SetRelativeTransform(Pose);
 }
 
+void UTSDriverControlsComponent::ComputeLeverPose(float FromNotch, float FromSeat, float ToNotch, float Seconds, float& OutNotch, float& OutSeat)
+{
+	const float Distance = FMath::Abs(ToNotch - FromNotch);
+	const bool bTravels = Distance > KINDA_SMALL_NUMBER;
+	const float Out = bTravels ? LeverOutSeconds * FromSeat : 0.f;
+	const float Travel = bTravels ? LeverTravelSeconds + LeverSecondsPerNotch * Distance : 0.f;
+	if (Seconds < Out)
+	{
+		OutNotch = FromNotch;
+		OutSeat = FromSeat * (1.f - FMath::SmoothStep(0.f, Out, Seconds));
+	}
+	else if (Seconds < Out + Travel)
+	{
+		OutNotch = FMath::Lerp(FromNotch, ToNotch, FMath::SmoothStep(0.f, Travel, Seconds - Out));
+		OutSeat = 0.f;
+	}
+	else
+	{
+		OutNotch = ToNotch;
+		OutSeat = FMath::Lerp(bTravels ? 0.f : FromSeat, 1.f, FMath::SmoothStep(0.f, LeverInSeconds, Seconds - Out - Travel));
+	}
+}
+
+void UTSDriverControlsComponent::ComputeShownPedals(float DriveForward, float DriveBack, float BrakeFoot, bool bAutoReverse, bool bParked, float& OutFuel, float& OutBrake)
+{
+	// With automatic gears "backwards" is the brake input, but the driver's foot is on the fuel pedal.
+	// With a foot on the brake pedal, the drive input is that pedal's work, whichever way it pushes.
+	OutFuel = BrakeFoot > 0.f ? 0.f : bAutoReverse ? DriveBack : DriveForward;
+	OutBrake = bParked ? 1.f : FMath::Max(bAutoReverse ? 0.f : DriveBack, BrakeFoot);
+}
+
+int32 UTSDriverControlsComponent::ComputeShownAutoGear(int32 EngineGear, float ForwardSpeedCm, float Drive, int32 Shown)
+{
+	if (FMath::Abs(ForwardSpeedCm) < 50.f && FMath::Abs(Drive) < 0.01f)
+	{
+		return 0;
+	}
+	// In this gear because of where the tank goes or is asked to go, not because it is being braked out of the other direction.
+	const float Along = EngineGear < 0 ? -ForwardSpeedCm : ForwardSpeedCm;
+	const bool bAsked = (EngineGear < 0 ? -Drive : Drive) > 0.01f && Along > -10.f;
+	// Neutral in the middle of a change is not worth a trip of the lever.
+	return EngineGear != 0 && (bAsked || Along >= 50.f) ? EngineGear : Shown;
+}
+
+void UTSDriverControlsComponent::MoveGearLever(int32 Gear, float DeltaTime)
+{
+	const FPart* Part = Parts.Find(PartGearLever);
+	USceneComponent* Scene = Part ? Part->Component.Get() : nullptr;
+	if (!Scene)
+	{
+		return;
+	}
+	const int32 Target = FMath::Clamp(Gear + 1, 0, static_cast<int32>(SelectorSteps));
+	const bool bFirst = LeverTarget == INDEX_NONE;
+	if (Target != LeverTarget)
+	{
+		LeverFromNotch = bFirst ? Target : LeverNotch;
+		LeverFromSeat = bFirst ? 1.f : LeverSeat;
+		LeverSeconds = 0.f;
+		LeverTarget = Target;
+	}
+	else if (LeverSeat >= 1.f)
+	{
+		return;
+	}
+	LeverSeconds += bGearLeverHeld ? DeltaTime * 2.5f : DeltaTime;
+	ComputeLeverPose(LeverFromNotch, LeverFromSeat, LeverTarget, LeverSeconds, LeverNotch, LeverSeat);
+
+	FTransform Pose;
+	Pose.Blend(Part->Rest, Part->Worked, LeverNotch / SelectorSteps);
+	Pose.SetRotation(Pose.GetRotation() * FQuat::Slerp(FQuat::Identity, LeverSeatTurn, LeverSeat));
+	Scene->SetRelativeTransform(Pose);
+}
+
 void UTSDriverControlsComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
@@ -457,7 +558,7 @@ void UTSDriverControlsComponent::TickComponent(float DeltaTime, ELevelTick TickT
 		return;
 	}
 
-	if (Tank->HasAuthority() && (RepClutch != 0 || bHorn || RepHandThrottle != 0))
+	if (Tank->HasAuthority() && (RepClutch != 0 || RepBrakePedal != 0 || bHorn || RepHandThrottle != 0))
 	{
 		// The driver left the seat, or the game, with a foot or a finger still down. The real hand throttle would stay
 		// where it is; here the tank must not drive off empty.
@@ -465,6 +566,7 @@ void UTSDriverControlsComponent::TickComponent(float DeltaTime, ELevelTick TickT
 		if (Crew && !Crew->IsRoleOccupied(ETSCrewRole::Driver))
 		{
 			ApplyControl(ETSDriverControl::Clutch, 0.f);
+			ApplyControl(ETSDriverControl::BrakePedal, 0.f);
 			ApplyControl(ETSDriverControl::Horn, 0.f);
 			ApplyControl(ETSDriverControl::HandThrottle, -1.f);
 		}
@@ -485,20 +587,24 @@ void UTSDriverControlsComponent::TickComponent(float DeltaTime, ELevelTick TickT
 	}
 
 	const int32 EngineGear = Tank->GetEngineGear();
-	if (EngineGear != 0 || Tank->GetVelocity().SizeSquared() < 2500.f)
+	const UTSTankControlComponent* Control = Tank->FindComponentByClass<UTSTankControlComponent>();
+	if (RepClutch == 0)	// the pedal disconnects the gearbox, but nobody moves the lever
 	{
-		ShownAutoGear = EngineGear;	// neutral in the middle of a change is not worth a trip of the lever
+		// With a foot on the brake, the drive input is that brake and asks for no gear.
+		const float Pedal = Control ? static_cast<float>(Control->GetCurrentDriveInput().X) : 0.f;
+		ShownAutoGear = ComputeShownAutoGear(EngineGear, static_cast<float>(FVector::DotProduct(Tank->GetVelocity(), Tank->GetActorForwardVector())),
+			RepBrakePedal == 0 ? ComputeDriveWithHandThrottle(Pedal, GetHandThrottle()) : 0.f, ShownAutoGear);
 	}
 
-	// With automatic gears "backwards" is the brake input, but the driver's foot is on the fuel pedal.
-	const bool bAutoReverse = !bManualGears && EngineGear < 0;
-	const float Fuel = bAutoReverse ? Tank->GetInteriorBrakeAlpha() : Tank->GetInteriorThrottleAlpha();
-	const float Brake = bParkingBrake ? 1.f : bAutoReverse ? 0.f : Tank->GetInteriorBrakeAlpha();
+	float Fuel = 0.f;
+	float Brake = 0.f;
+	ComputeShownPedals(Tank->GetInteriorThrottleAlpha(), Tank->GetInteriorBrakeAlpha(), RepBrakePedal / 255.f,
+		!bManualGears && ShownAutoGear < 0, bParkingBrake, Fuel, Brake);
 
 	MovePart(PartClutch, GetClutch(), DeltaTime);
 	MovePart(PartBrake, Brake, DeltaTime);
 	MovePart(PartFuel, Fuel, DeltaTime);
-	MovePart(PartGearLever, ((bManualGears ? GearLever : ShownAutoGear) + 1) / SelectorSteps, DeltaTime);
+	MoveGearLever(bManualGears ? GearLever : ShownAutoGear, DeltaTime);
 	MovePart(PartBrakeLatch, bParkingBrake ? 1.f : 0.f, DeltaTime);
 	MovePart(PartHorn, bHorn ? 1.f : 0.f, DeltaTime);
 	MovePart(PartTurnSwitch, (TurnSignal + 1) * 0.5f, DeltaTime);

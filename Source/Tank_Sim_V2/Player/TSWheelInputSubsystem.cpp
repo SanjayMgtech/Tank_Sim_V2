@@ -377,6 +377,17 @@ void UTSWheelInputSubsystem::SendIdle(ATSTankPlayerController* Controller)
 	bCommandActive = false;
 }
 
+void UTSWheelInputSubsystem::SendBrakePedal(ATSTankPlayerController* Controller, float Value)
+{
+	// In steps: the RPC is reliable and a pedal moves every frame.
+	const float Stepped = FMath::RoundToFloat(FMath::Clamp(Value, 0.f, 1.f) * 20.f) / 20.f;
+	if (Stepped != SentBrakePedal)
+	{
+		SentBrakePedal = Stepped;
+		Controller->ServerDriverControl(ETSDriverControl::BrakePedal, Stepped);
+	}
+}
+
 void UTSWheelInputSubsystem::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
@@ -386,6 +397,7 @@ void UTSWheelInputSubsystem::Tick(float DeltaTime)
 	{
 		// Left the seat: the server clears the drive input itself.
 		ReleaseKeys(DeltaTime);
+		SentBrakePedal = 0.f;
 		bCommandActive = false;
 		bReverse = false;
 		Shifter = FTSWheelShifter();
@@ -402,6 +414,7 @@ void UTSWheelInputSubsystem::Tick(float DeltaTime)
 	if ((SimSteps.IsEmpty() && !FApp::HasFocus()) || !ReadWheel(State))
 	{
 		ReleaseKeys(DeltaTime);
+		SendBrakePedal(Controller, 0.f);
 		SendIdle(Controller);
 		return;
 	}
@@ -419,9 +432,11 @@ void UTSWheelInputSubsystem::Tick(float DeltaTime)
 	FTSWheelCommand Command;
 	if (!ReadActions(Controller, Command))
 	{
+		SendBrakePedal(Controller, 0.f);
 		SendIdle(Controller);
 		return;
 	}
+	SendBrakePedal(Controller, Command.Brake);
 
 	if (Command.bToggleReverse && !bReverseButtonWasDown)
 	{

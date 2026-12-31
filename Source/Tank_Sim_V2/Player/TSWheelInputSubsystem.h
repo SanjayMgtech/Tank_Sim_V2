@@ -138,6 +138,9 @@ private:
 	void ReleaseKeys(float DeltaTime);
 	bool ReadActions(const ATSTankPlayerController* Controller, FTSWheelCommand& OutCommand);
 	void SendIdle(ATSTankPlayerController* Controller);
+
+	// Where the brake pedal is, for the cabin only: the drive input lets go of the brake once the tank stands.
+	void SendBrakePedal(ATSTankPlayerController* Controller, float Value);
 	void ResetWheel();
 
 	int32 DeviceIndex = INDEX_NONE;
@@ -160,6 +163,7 @@ private:
 	bool bReverse = false;
 	bool bReverseButtonWasDown = false;
 	FTSWheelShifter Shifter;
+	float SentBrakePedal = 0.f;
 	bool bCommandActive = false;
 
 	struct FSimStep { double Time = 0.0; FTSWheelState State; };

@@ -877,6 +877,7 @@ bool FTSInteriorLampsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("reversing"), With([](auto& In) { In.Throttle = -1.f; In.Gear = -1; In.ForwardSpeedCm = -100.f; }), Bits({ L::Engine, L::Reverse }));
 	TestEqual(TEXT("at the rev limit"), With([](auto& In) { In.Throttle = 1.f; In.Gear = 7; In.ForwardSpeedCm = 1600.f; In.EngineRPM = 2000.f; }), Bits({ L::Engine, L::HighRpm }));
 	TestEqual(TEXT("in gear by hand, standing"), With([](auto& In) { In.bManualGears = true; In.Gear = 2; }), Bits({ L::Engine }));
+	TestEqual(TEXT("braked to a stop: the gearbox is in reverse, the lamp is not"), With([](auto& In) { In.Gear = -1; }), Bits({ L::Engine, L::Neutral }));
 	TestEqual(TEXT("neutral by hand, rolling"), With([](auto& In) { In.bManualGears = true; In.ForwardSpeedCm = 300.f; }), Bits({ L::Engine, L::Neutral }));
 	TestEqual(TEXT("braking in reverse by hand"), With([](auto& In) { In.bManualGears = true; In.Gear = -1; In.Throttle = -1.f; In.ForwardSpeedCm = -100.f; }), Bits({ L::Engine, L::Reverse, L::Brake }));
 	TestEqual(TEXT("parked on the latch"), With([](auto& In) { In.bParkingBrake = true; }), Bits({ L::Engine, L::Neutral, L::Brake }));
@@ -927,6 +928,53 @@ bool FTSDriverControlsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("pedal up: full grip"), C::ComputeClutchGrip(0.f), 1.f);
 	TestEqual(TEXT("pedal down: no grip"), C::ComputeClutchGrip(1.f), 0.f);
 	TestTrue(TEXT("pedal partly up: slips"), C::ComputeClutchGrip(0.3f) > 0.2f && C::ComputeClutchGrip(0.3f) < 0.8f);
+
+	// The lever's way from 1st (notch 2) to 2nd (notch 3), and changes of mind.
+	float Notch = 0.f, Seat = 0.f;
+	bool bThroughTheTeeth = false, bBackwards = false;
+	float Before = 2.f;
+	for (float Seconds = 0.f; Seconds < 1.f; Seconds += 0.01f)
+	{
+		C::ComputeLeverPose(2.f, 1.f, 3.f, Seconds, Notch, Seat);
+		bThroughTheTeeth |= Seat > 0.01f && Notch > 2.001f && Notch < 2.999f;
+		bBackwards |= Notch < Before - 0.001f;
+		Before = Notch;
+	}
+	TestTrue(TEXT("lever ends in the new notch"), Notch == 3.f && Seat == 1.f);
+	TestFalse(TEXT("lever never cuts through the teeth"), bThroughTheTeeth);
+	TestFalse(TEXT("lever never runs back"), bBackwards);
+	C::ComputeLeverPose(2.f, 1.f, 3.f, 0.f, Notch, Seat);
+	TestTrue(TEXT("lever starts where it was"), Notch == 2.f && Seat == 1.f);
+	C::ComputeLeverPose(2.5f, 0.f, 4.f, 0.f, Notch, Seat);
+	TestTrue(TEXT("new gear half way: goes on from there"), Notch == 2.5f && Seat == 0.f);
+	C::ComputeLeverPose(3.f, 0.4f, 3.f, 0.f, Notch, Seat);
+	TestTrue(TEXT("back to the notch it was leaving: no jump"), Notch == 3.f && FMath::IsNearlyEqual(Seat, 0.4f));
+
+	const auto Pedals = [](float Forward, float Back, float Foot, bool bAutoReverse, bool bParked)
+	{
+		FVector2f Shown;	// fuel, brake
+		C::ComputeShownPedals(Forward, Back, Foot, bAutoReverse, bParked, Shown.X, Shown.Y);
+		return Shown;
+	};
+	TestEqual(TEXT("pedals: standing with the foot on the brake"), Pedals(0.f, 0.f, 0.8f, false, false), FVector2f(0.f, 0.8f));
+	TestEqual(TEXT("pedals: foot off"), Pedals(0.f, 0.f, 0.f, false, false), FVector2f(0.f, 0.f));
+	TestEqual(TEXT("pedals: braking while rolling backwards is not fuel"), Pedals(1.f, 0.f, 1.f, false, false), FVector2f(0.f, 1.f));
+	TestEqual(TEXT("pedals: the same in reverse"), Pedals(1.f, 0.f, 1.f, true, false), FVector2f(0.f, 1.f));
+	TestEqual(TEXT("pedals: driving backwards is fuel"), Pedals(0.f, 0.6f, 0.f, true, false), FVector2f(0.6f, 0.f));
+	TestEqual(TEXT("pedals: keyboard brake"), Pedals(0.f, 1.f, 0.f, false, false), FVector2f(0.f, 1.f));
+	TestEqual(TEXT("pedals: on the latch"), Pedals(0.5f, 0.f, 0.f, false, true), FVector2f(0.5f, 1.f));
+
+	TestEqual(TEXT("automatic: braked to a stop shows neutral"), C::ComputeShownAutoGear(-1, 5.f, 0.f, 3), 0);
+	TestEqual(TEXT("automatic: still braking, rolling forward"), C::ComputeShownAutoGear(-1, 200.f, -1.f, 3), 3);
+	TestEqual(TEXT("automatic: stopped from reverse shows neutral too"), C::ComputeShownAutoGear(1, -5.f, 0.f, -1), 0);
+	TestEqual(TEXT("automatic: still braking, rolling backwards"), C::ComputeShownAutoGear(1, -200.f, 1.f, -1), -1);
+	TestEqual(TEXT("automatic: the last of that braking"), C::ComputeShownAutoGear(1, -40.f, 1.f, -1), -1);
+	TestEqual(TEXT("automatic: pulling away"), C::ComputeShownAutoGear(1, 0.f, 0.5f, 0), 1);
+	TestEqual(TEXT("automatic: rolling on without the pedal"), C::ComputeShownAutoGear(2, 300.f, 0.f, 3), 2);
+	TestEqual(TEXT("automatic: reverse asked for"), C::ComputeShownAutoGear(-1, 0.f, -1.f, 0), -1);
+	TestEqual(TEXT("automatic: rolling backwards in reverse"), C::ComputeShownAutoGear(-1, -200.f, 0.f, -1), -1);
+	TestEqual(TEXT("automatic: neutral in the middle of a change"), C::ComputeShownAutoGear(0, 500.f, 1.f, 2), 2);
+	TestEqual(TEXT("automatic: forward gears follow the gearbox"), C::ComputeShownAutoGear(4, 500.f, 1.f, 3), 4);
 
 	// The server rules on the component itself.
 	C* Controls = NewObject<C>(GetTransientPackage());

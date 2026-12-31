@@ -1227,11 +1227,12 @@ void ATSCrewPawn::ReleaseDriverControl(bool bLeft)
 
 void ATSCrewPawn::UpdateDriverControlHands()
 {
-	const UTSDriverControlsComponent* Controls = GetDriverControls();
+	UTSDriverControlsComponent* Controls = GetDriverControls();
 	if (!Controls)
 	{
 		return;
 	}
+	Controls->SetGearLeverHeld(GearHand != EGearHand::None && HeldDriverPart == UTSDriverControlsComponent::PartGearLever);
 
 	if (GearHand != EGearHand::None)
 	{

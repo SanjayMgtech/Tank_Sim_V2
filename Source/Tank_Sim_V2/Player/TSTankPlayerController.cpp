@@ -2062,7 +2062,7 @@ void ATSTankPlayerController::ServerDriverControl_Implementation(ETSDriverContro
 
 bool ATSTankPlayerController::ServerDriverControl_Validate(ETSDriverControl Control, float Value)
 {
-	return Control <= ETSDriverControl::SelectGear && FMath::IsFinite(Value);
+	return Control <= ETSDriverControl::BrakePedal && FMath::IsFinite(Value);
 }
 
 void ATSTankPlayerController::ClientDriverControlRefused_Implementation(ETSDriverControlResult Reason)
