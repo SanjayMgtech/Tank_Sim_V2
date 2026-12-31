@@ -213,10 +213,7 @@ never completed and span every tick on every server tank after the first shot. N
 `ReloadWeaponUI` must not be guarded — that warning was about the *function's* two exec outputs;
 this event's only consumer is its own retry loop.
 
-> ⚠ **TWO COMPETING VR APPROACHES EXISTED.** The section immediately below is the one that is
-> LIVE. A second, parallel approach - crew behaviour extracted into `UTSCrewStationComponent` with
-> the template's `BP_XRPawn` as the crew pawn - is parked on the branch
-> `crew-station-component-approach` and is documented after it. Do not follow both.
+> The second VR crew version (`UTSCrewStationComponent` + `BP_XRPawn`) was deleted 2026-12-31; see [vr.md](vr.md).
 
 ---
 

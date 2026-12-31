@@ -356,51 +356,10 @@ cannot carry them — the editor target must be rebuilt.
 
 ---
 
-### The parked alternative: BP_XRPawn + UTSCrewStationComponent
-
-NOT ACTIVE. Branch `crew-station-component-approach`. Kept because it answers a question this
-approach does not: how to use the stock VR template pawn without reimplementing it.
-
-## 🥽 VR phase — BP_XRPawn is the crew pawn (2026-09-08)
-
-### Crew behaviour is a COMPONENT, not a pawn class
-`UTSCrewStationComponent` carries the role Input Mapping Contexts, the seat names, and the routing
-of local input into `ATSTankPlayerController`'s Server RPCs. Add it to a pawn and that pawn can
-crew a tank.
-
-**Do NOT reparent `BP_XRPawn` onto `ATSVRPawn`.** Both declare `VROrigin` and `Camera`, so
-reparenting collides name-for-name and leaves a dead native camera plus duplicate motion
-controllers — RULE 1's exact failure mode. The component exists precisely so the template pawn can
-stay untouched.
-
-Two things make it host-agnostic:
-- it finds the viewpoint **by name** (`ViewCameraComponent`, default `Camera`), and both
-  `ATSVRPawn` and `BP_XRPawn` call theirs `Camera`;
-- it self-wires from `APawn::ReceiveRestartedDelegate` / `ReceiveControllerChangedDelegate`, so a
-  Blueprint host needs **no graph nodes** — just the component and its data. Input binds on pawn
-  restart, because the InputComponent does not exist before possession.
-
-Both GameModes spawn `BP_XRPawn`. `ATSVRPawn` still compiles but is no longer used; it is the
-non-VR fallback until someone deletes it.
-
-### ⚠ IMC_Default bundles locomotion WITH grab and the menu
-The template's `IMC_Default` holds `IA_Move` and `IA_Turn` **and** `IA_Grab_*` **and**
-`IA_Menu_Toggle_*`. Removing the context to stop a seated crew member teleporting would also kill
-grabbing and the menu in the cockpit. So the four locomotion exec paths are gated instead —
-`IA_Move` Triggered/Started/Completed and `IA_Turn` Triggered, each through
-`Branch(CrewStation->IsSeatedInTank())` with the ORIGINAL chain on the **False** pin.
-
-Verified both directions, which matters — a gate that always blocks looks identical to a working
-one until someone leaves the tank:
-```
-seated   + IA_Move/IA_Turn injected 200 frames -> moved 0.2uu (tank settling only)
-unseated + IA_Turn                             -> yaw 0 -> 45, snap turn still works
-```
-
-### The VR template content is ~57MB and was untracked
-`Content/VRTemplate`, `XRFramework`, `XRMannequins`, `VRSpectator`, `Weapons`,
-`LevelPrototyping` — 187 files. Committed because both GameModes now reference `BP_XRPawn_C`, so
-without it a fresh clone has a broken DefaultPawnClass.
+### Removed 2026-12-31: the second VR crew version
+`UTSCrewStationComponent`, the template's `BP_XRPawn` and `BP_XRGameMode`, and the sample map `VRTemplateMap` were deleted: an unused
+duplicate of the crew pawn (`ATSCrewPawn` / `BP_TSVRPawn`). Git history has them (added in 8d2e3a5). Do not rebuild it beside the crew pawn.
+The rest of the VR template content stays.
 
 ---
 
@@ -483,7 +442,7 @@ This does not replace the head-aim design recorded above — it is additive, and
 primary mechanism, with `UpdateGunnerAim` still driven from Tick in VR.
 
 ### VR UI removed from the headset (2026-09-08)
-`CrewUIPanel.PanelWidgetClass` is set to **None** on both `BP_TSVRPawn` and `BP_XRPawn` — the panel
+`CrewUIPanel.PanelWidgetClass` is set to **None** on `BP_TSVRPawn` — the panel
 sat in the player's face and was not wanted. The component and all of `UTSVRUIPanelComponent` /
 `UTSVRPointerComponent` remain, so re-enabling is one property, not a re-port. A panel with no
 widget class never becomes visible and its collision stays off (`ShouldPanelBeVisible` returns false
