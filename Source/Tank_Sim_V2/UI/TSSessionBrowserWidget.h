@@ -14,6 +14,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FTSOnJoinEvent, int32, SessionIndex)
 class UBorder;
 class UImage;
 class UPanelWidget;
+class UScrollBox;
 class UTextBlock;
 class UTexture2D;
 class UWorld;
@@ -80,12 +81,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tank Simulation|UI")
 	FString HostMapPath = TEXT("/Game/TankSimulation/Maps/WarZone");
 
-	// Maps the host can pick from, shown as picture tiles above the Create Session button.
+	// Maps the host can pick from, shown as picture tiles in MapScrollBox.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tank Simulation|Map Picker")
 	TArray<FTSMapOption> AvailableMaps;
 
-	// Build the picker automatically. It goes into a panel named MapPickerContainer if the WBP has one,
-	// otherwise straight above Btn_CreateSession. Turn off if the WBP builds its own from AvailableMaps.
+	// Fill MapScrollBox with a tile per map. Off hides MapPickerContainer.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tank Simulation|Map Picker")
 	bool bBuildMapPicker = true;
 
@@ -130,6 +130,13 @@ public:
 	void OnDestroySessionFinished(bool bWasSuccessful);
 
 private:
+	// Sideways scroller the map tiles go in, so any number of maps stays inside the panel.
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UScrollBox> MapScrollBox;
+
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UTextBlock> Txt_SelectedMap;
+
 	UFUNCTION()
 	void HandleCreateSessionComplete(bool bWasSuccessful);
 
@@ -172,9 +179,6 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UTSMapTileClickProxy>> MapTileProxies;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> SelectedMapLabel;
 
 	TSharedPtr<SWidget> LoadingOverlay;
 	TSharedPtr<class STextBlock> LoadingTextBlock;

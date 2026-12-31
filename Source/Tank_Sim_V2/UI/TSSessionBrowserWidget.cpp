@@ -7,6 +7,8 @@
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/Image.h"
 #include "Components/PanelWidget.h"
+#include "Components/ScrollBox.h"
+#include "Components/ScrollBoxSlot.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
@@ -52,10 +54,10 @@ void UTSMapTileClickProxy::HandleClicked()
 UTSSessionBrowserWidget::UTSSessionBrowserWidget(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
+	AvailableMaps.Add(MakeMapOption(TEXT("Sumerpur"), TEXT("Sumerpur")));
 	AvailableMaps.Add(MakeMapOption(TEXT("War Zone"), TEXT("WarZone")));
 	AvailableMaps.Add(MakeMapOption(TEXT("Tundra"), TEXT("Tundra")));
 	AvailableMaps.Add(MakeMapOption(TEXT("Desert"), TEXT("Desert")));
-	AvailableMaps.Add(MakeMapOption(TEXT("Sumerpur"), TEXT("Sumerpur")));
 }
 
 void UTSSessionBrowserWidget::NativeOnInitialized()
@@ -132,11 +134,15 @@ void UTSSessionBrowserWidget::HandleLogOutClicked()
 void UTSSessionBrowserWidget::BuildMapPicker()
 {
 	const UTSAccountSubsystem* Accounts = UTSAccountSubsystem::Get(GetGameInstance());
-	if (Accounts && !Accounts->CanHostSession())
+	if (!bBuildMapPicker || (Accounts && !Accounts->CanHostSession()))
 	{
+		if (UWidget* Container = GetWidgetFromName(TEXT("MapPickerContainer")))
+		{
+			Container->SetVisibility(ESlateVisibility::Collapsed);
+		}
 		return;
 	}
-	if (!bBuildMapPicker || AvailableMaps.Num() == 0 || !WidgetTree || MapTileFrames.Num() > 0)
+	if (!MapScrollBox || AvailableMaps.Num() == 0 || MapTileFrames.Num() > 0)
 	{
 		return;
 	}
@@ -144,19 +150,8 @@ void UTSSessionBrowserWidget::BuildMapPicker()
 	// The lobby console's look (its style defaults), so the picker matches WBP_SessionBrowser's panel.
 	const FTSLobbyConsoleStyle Style;
 
-	UVerticalBox* PickerRoot = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("MapPicker"));
-
-	UTextBlock* Title = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("MapPicker_Title"));
-	Title->SetText(FText::FromString(TEXT("SELECT MAP")));
-	Title->SetColorAndOpacity(FSlateColor(Style.AccentColor));
-	TSLobbyConsoleUI::SetFont(Title, Style.FontSize - 1, true, 150);
-	if (UVerticalBoxSlot* TitleSlot = PickerRoot->AddChildToVerticalBox(Title))
-	{
-		TitleSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 6.f));
-	}
-
-	UHorizontalBox* Tiles = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("MapPicker_Tiles"));
-	PickerRoot->AddChildToVerticalBox(Tiles);
+	// The WBP owns the title, the scroll box and the "Map:" line; only the tiles are one per map.
+	MapScrollBox->ClearChildren();
 
 	for (int32 Index = 0; Index < AvailableMaps.Num(); ++Index)
 	{
@@ -209,50 +204,12 @@ void UTSSessionBrowserWidget::BuildMapPicker()
 		Proxy->Owner = this;
 		TileButton->OnClicked.AddDynamic(Proxy, &UTSMapTileClickProxy::HandleClicked);
 
-		if (UHorizontalBoxSlot* TileSlot = Tiles->AddChildToHorizontalBox(TileButton))
+		if (UScrollBoxSlot* TileSlot = Cast<UScrollBoxSlot>(MapScrollBox->AddChild(TileButton)))
 		{
 			TileSlot->SetPadding(FMargin(0.f, 0.f, 8.f, 0.f));
 		}
 		MapTileFrames.Add(Frame);
 		MapTileProxies.Add(Proxy);
-	}
-
-	SelectedMapLabel = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("MapPicker_Selected"));
-	SelectedMapLabel->SetColorAndOpacity(FSlateColor(Style.MutedTextColor));
-	TSLobbyConsoleUI::SetFont(SelectedMapLabel, Style.FontSize - 1, false);
-	if (UVerticalBoxSlot* SelectedSlot = PickerRoot->AddChildToVerticalBox(SelectedMapLabel))
-	{
-		SelectedSlot->SetPadding(FMargin(0.f, 4.f, 0.f, 8.f));
-	}
-
-	// Where it goes: a designer-provided MapPickerContainer, else directly above Create Session, else the
-	// top of the root panel.
-	bool bPlaced = false;
-	if (UPanelWidget* Container = Cast<UPanelWidget>(GetWidgetFromName(TEXT("MapPickerContainer"))))
-	{
-		Container->AddChild(PickerRoot);
-		bPlaced = true;
-	}
-	else if (UWidget* CreateButton = GetWidgetFromName(TEXT("Btn_CreateSession")))
-	{
-		if (UPanelWidget* ParentPanel = CreateButton->GetParent())
-		{
-			ParentPanel->InsertChildAt(ParentPanel->GetChildIndex(CreateButton), PickerRoot);
-			bPlaced = true;
-		}
-	}
-	if (!bPlaced)
-	{
-		if (UPanelWidget* RootPanel = Cast<UPanelWidget>(GetRootWidget()))
-		{
-			RootPanel->InsertChildAt(0, PickerRoot);
-			bPlaced = true;
-		}
-	}
-	if (!bPlaced)
-	{
-		UE_LOG(LogTankSim, Warning, TEXT("UTSSessionBrowserWidget: nowhere to put the map picker - add a panel named MapPickerContainer to %s."),
-			*GetClass()->GetName());
 	}
 
 	// Start on the map HostMapPath already names (a WBP may have set it), else the first one.
@@ -289,9 +246,9 @@ void UTSSessionBrowserWidget::RefreshMapTiles()
 		}
 	}
 
-	if (SelectedMapLabel && AvailableMaps.IsValidIndex(SelectedMapIndex))
+	if (Txt_SelectedMap && AvailableMaps.IsValidIndex(SelectedMapIndex))
 	{
-		SelectedMapLabel->SetText(FText::Format(FText::FromString(TEXT("Map: {0}")), AvailableMaps[SelectedMapIndex].DisplayName));
+		Txt_SelectedMap->SetText(FText::Format(FText::FromString(TEXT("Map: {0}")), AvailableMaps[SelectedMapIndex].DisplayName));
 	}
 }
 
