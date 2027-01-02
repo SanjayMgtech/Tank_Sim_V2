@@ -12,7 +12,7 @@ public class Tank_Sim_V2 : ModuleRules
 		// relative to the module root, matching the Section 14 folder layout.
 		PublicIncludePaths.Add(ModuleDirectory);
 
-		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "ChaosVehicles", "PhysicsCore", "NavigationSystem" });
+		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "ChaosVehicles", "PhysicsCore", "NavigationSystem", "DeveloperSettings" });
 
 		PrivateDependencyModuleNames.AddRange(new string[]
 		{
@@ -33,6 +33,10 @@ public class Tank_Sim_V2 : ModuleRules
 			"XRBase",
 			// The user account list (Core/TSAccountSubsystem).
 			"Json",
+			// Breaking buildings (Environment/TSDestruction).
+			"Chaos",
+			"GeometryCollectionEngine",
+			"FieldSystemEngine",
 		});
 
 		// Joystick API for the steering wheel (Player/TSWheelInputSubsystem).
@@ -52,6 +56,8 @@ public class Tank_Sim_V2 : ModuleRules
 		if (Target.bBuildEditor)
 		{
 			PrivateDependencyModuleNames.Add("UnrealEd");
+			// Environment/TSFractureBuilding.cpp.
+			PrivateDependencyModuleNames.AddRange(new string[] { "FractureEngine", "PlanarCut", "DataflowCore" });
 			// UTSEnvironmentCatalog::RebuildFromUltraDynamicSky finds the weather presets.
 			PrivateDependencyModuleNames.Add("AssetRegistry");
 			// Environment/TSTerrainImport.cpp builds landscapes from prepared height files.

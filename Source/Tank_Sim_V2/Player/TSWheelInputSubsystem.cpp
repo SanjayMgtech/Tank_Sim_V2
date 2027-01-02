@@ -26,7 +26,7 @@
 namespace
 {
 	// Slower than this the tank counts as stopped for the brake pedal...
-	constexpr float StoppedSpeedCm = 30.f;
+	constexpr float WheelStoppedSpeedCm = 30.f;
 
 	// ...and for the wheel. Above the walking speed of a tank that steers with its engine idling (~39 cm/s), or
 	// a turned wheel would keep that going for ever.
@@ -131,7 +131,7 @@ FVector2D UTSWheelInputSubsystem::ComputeWheelDrive(const FTSWheelCommand& Comma
 	if (Command.Brake > 0.f)
 	{
 		// Push against the movement, then nothing: the tank's own idle brake holds it.
-		Throttle = FMath::Abs(ForwardSpeedCm) > StoppedSpeedCm ? -FMath::Sign(ForwardSpeedCm) * Command.Brake : 0.f;
+		Throttle = FMath::Abs(ForwardSpeedCm) > WheelStoppedSpeedCm ? -FMath::Sign(ForwardSpeedCm) * Command.Brake : 0.f;
 	}
 
 	float Steering = Command.Steering + (Command.bRightLever ? 1.f : 0.f) - (Command.bLeftLever ? 1.f : 0.f);

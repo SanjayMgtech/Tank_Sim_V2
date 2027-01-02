@@ -142,6 +142,8 @@ private:
 
 	FString CurrentLobbyCode;
 	FString PendingJoinCode;
+	// Short name of the map the session being joined advertises, for the loading screen.
+	FString JoiningMapName;
 	ETSSessionStatus CurrentStatus = ETSSessionStatus::Idle;
 
 	int32 AutoJoinAttemptsLeft = 0;

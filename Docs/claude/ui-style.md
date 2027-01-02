@@ -79,6 +79,7 @@ The host's panels are drawers, opened and closed from one dock (`UTSHostDockWidg
 | `UTSVisionModeSelectorWidget` | yes (2026-12-16); its `IdleColour` / `SelectedColour` properties were retired for the style |
 | `UTSDriverPanelWidget` | yes (2026-12-16); on a world-space component with no owning player it uses the C++ style defaults |
 | `UTSSessionBrowserWidget` map picker | already built from the style |
+| `UTSLoadingScreenWidget` (hosting or joining a session) | yes (2026-12-31) - `WBP_LoadingScreen` (BindWidget); `UTSMapLoadSubsystem` loads the map behind it, then travels |
 | `UTSHostDockWidget` (dock + hint line) | yes (2026-12-16) |
 | `WBP_Login`, `WBP_SessionBrowser`, `WBP_SessionListEntry` (main menu) | yes - restyled in the Widget Blueprints 2026-09-24 (commit b217bed); loading badge in C++ (4420230) |
 | `WBP_TeamSelection`, `WBP_RoleSelection` | old look, but UNUSED: shown only with `bAutoShowSelectionUI` (off by default); the console replaced them |

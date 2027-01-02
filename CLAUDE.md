@@ -308,6 +308,7 @@ and map work goes through MCP and loads none of them: read the matching file fir
 | Login and user accounts | [docs/claude/accounts.md](docs/claude/accounts.md) | the login screen, trainee / instructor rights, who may host |
 | Sky, weather, environment panel | [docs/claude/environment.md](docs/claude/environment.md) | Ultra Dynamic Sky/Weather, the host ENVIRONMENT panel, `UTSEnvironmentComponent` |
 | Sumerpur terrain, ground and water effect on tanks | [docs/claude/terrain.md](docs/claude/terrain.md) | the Sumerpur map, ground surfaces, water drag, rebuilding or importing terrain |
+| Destructible buildings | [docs/claude/destruction.md](docs/claude/destruction.md) | houses breaking under fire, Geometry Collections, remaking a fractured house |
 | **UI look (all widgets)** | [docs/claude/ui-style.md](docs/claude/ui-style.md) | building or changing ANY widget or panel - everything follows the CREW ASSIGNMENT console look |
 
 Add new notes to the topic file they belong to (or a new file + a row here), not to this file.
