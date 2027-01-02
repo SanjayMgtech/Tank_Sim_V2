@@ -45,6 +45,7 @@ bool FTSWheelMappingTest::RunTest(const FString& Parameters)
 		{ TEXT("IA_DriverTurnRight"),    FTSWheelKeys::Button(10), EInputActionValueType::Boolean },
 		{ TEXT("IA_DriverTurnLeft"),     FTSWheelKeys::Button(11), EInputActionValueType::Boolean },
 		{ TEXT("IA_DriverDomeLight"),    FTSWheelKeys::Button(9), EInputActionValueType::Boolean },
+		{ TEXT("IA_DriverEngine"),       FTSWheelKeys::Button(8), EInputActionValueType::Boolean },
 		{ TEXT("IA_DriverHandThrottle"), FTSWheelKeys::Button(19), EInputActionValueType::Axis1D },
 		{ TEXT("IA_DriverGyroSet"),      EKeys::RightBracket,     EInputActionValueType::Axis1D },
 		{ TEXT("IA_DriverShifter"),      FTSWheelKeys::Button(12), EInputActionValueType::Axis1D },
@@ -70,7 +71,7 @@ bool FTSWheelMappingTest::RunTest(const FString& Parameters)
 		const ATSCrewPawn* Pawn = PawnClass->GetDefaultObject<ATSCrewPawn>();
 		const UInputAction* Set[] = { Pawn->IA_WheelSteering, Pawn->IA_WheelGas, Pawn->IA_WheelBrake, Pawn->IA_WheelReverse, Pawn->IA_WheelRightLever, Pawn->IA_WheelLeftLever,
 			Pawn->IA_DriverClutch, Pawn->IA_DriverManualGears, Pawn->IA_DriverParkingBrake, Pawn->IA_DriverHorn, Pawn->IA_DriverGearUp, Pawn->IA_DriverGearDown,
-			Pawn->IA_DriverTurnRight, Pawn->IA_DriverTurnLeft, Pawn->IA_DriverDomeLight, Pawn->IA_DriverHandThrottle, Pawn->IA_DriverGyroSet, Pawn->IA_DriverShifter };
+			Pawn->IA_DriverTurnRight, Pawn->IA_DriverTurnLeft, Pawn->IA_DriverDomeLight, Pawn->IA_DriverEngine, Pawn->IA_DriverHandThrottle, Pawn->IA_DriverGyroSet, Pawn->IA_DriverShifter };
 		for (int32 Index = 0; Index < UE_ARRAY_COUNT(Expected); ++Index)
 		{
 			TestEqual(FString::Printf(TEXT("%s.%s"), *PawnClass->GetName(), Expected[Index].Action), GetNameSafe(Set[Index]), FString(Expected[Index].Action));

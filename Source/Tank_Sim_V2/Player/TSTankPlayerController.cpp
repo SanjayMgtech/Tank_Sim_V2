@@ -719,14 +719,15 @@ void ATSTankPlayerController::TSControl(const FString& Control, float Value)
 		{ TEXT("clutch"), ETSDriverControl::Clutch }, { TEXT("up"), ETSDriverControl::GearUp }, { TEXT("down"), ETSDriverControl::GearDown },
 		{ TEXT("manual"), ETSDriverControl::ManualGears }, { TEXT("park"), ETSDriverControl::ParkingBrake }, { TEXT("horn"), ETSDriverControl::Horn },
 		{ TEXT("turn"), ETSDriverControl::TurnSignal }, { TEXT("throttle"), ETSDriverControl::HandThrottle }, { TEXT("dome"), ETSDriverControl::DomeLight },
-		{ TEXT("gyro"), ETSDriverControl::GyroSet }, { TEXT("gear"), ETSDriverControl::SelectGear } };
+		{ TEXT("gyro"), ETSDriverControl::GyroSet }, { TEXT("gear"), ETSDriverControl::SelectGear },
+		{ TEXT("engine"), ETSDriverControl::Engine } };
 	if (const ETSDriverControl* Found = Names.Find(Control.ToLower()))
 	{
 		ServerDriverControl(*Found, Value);
 	}
 	else
 	{
-		UE_LOG(LogTankSim, Warning, TEXT("TSControl: use clutch, up, down, manual, park, horn, turn, throttle, dome, gyro or gear."));
+		UE_LOG(LogTankSim, Warning, TEXT("TSControl: use clutch, up, down, manual, park, horn, turn, throttle, dome, gyro, gear or engine."));
 	}
 #endif
 }
@@ -2070,6 +2071,8 @@ void ATSTankPlayerController::ClientDriverControlRefused_Implementation(ETSDrive
 	const TCHAR* Text = Reason == ETSDriverControlResult::NeedsManual ? TEXT("AUTOMATIC GEARS ARE ON")
 		: Reason == ETSDriverControlResult::NeedsClutch ? TEXT("PRESS THE CLUTCH TO CHANGE GEAR")
 		: Reason == ETSDriverControlResult::TooFast ? TEXT("GEAR LOCKED: ENGINE TOO FAST")
+		: Reason == ETSDriverControlResult::NeedsNeutral ? TEXT("NEUTRAL OR CLUTCH DOWN TO START THE ENGINE")
+		: Reason == ETSDriverControlResult::EngineOff ? TEXT("THE ENGINE IS OFF: PRESS O OR THE STARTER BUTTON")
 		: Reason == ETSDriverControlResult::EndOfTravel ? TEXT("NO FURTHER GEAR") : TEXT("NOT THE DRIVER");
 	UE_LOG(LogTankSim, Log, TEXT("[DriverControls] refused: %s"), Text);
 	if (GEngine)

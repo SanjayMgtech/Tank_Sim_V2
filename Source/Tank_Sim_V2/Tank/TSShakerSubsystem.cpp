@@ -13,6 +13,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Player/TSTankPlayerController.h"
+#include "Tank/TSDriverControlsComponent.h"
 #include "Tank/TSTankControllerBase.h"
 #include "Tank/TSTankWeaponComponent.h"
 
@@ -501,6 +502,13 @@ void UTSShakerSubsystem::ReadTank(const ATSTankControllerBase& Tank, float Delta
 			Output->Synth.AddJolt(Tuning.MachineGunJolt, 50.f, 0.08f);
 		}
 	}
+	const UTSDriverControlsComponent* Controls = Tank.GetDriverControls();
+	const bool bShudder = Controls && Controls->GetEngineShudder() != 0.f;
+	if (bShudder && !bLastShudder)
+	{
+		Output->Synth.AddJolt(Tuning.EngineJolt, 25.f, 0.5f);
+	}
+	bLastShudder = bShudder;
 	LastVelocity = Velocity;
 	LastGear = Gear != 0 ? Gear : LastGear;
 	LastCannonAmmo = CannonAmmo;

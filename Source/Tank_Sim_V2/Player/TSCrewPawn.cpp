@@ -616,6 +616,7 @@ void ATSCrewPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputComponen
 	if (IA_DriverTurnLeft) EIC->BindAction(IA_DriverTurnLeft, ETriggerEvent::Started, this, &ATSCrewPawn::SendDriverControl, ETSDriverControl::TurnSignal, -1.f);
 	if (IA_DriverTurnRight) EIC->BindAction(IA_DriverTurnRight, ETriggerEvent::Started, this, &ATSCrewPawn::SendDriverControl, ETSDriverControl::TurnSignal, 1.f);
 	if (IA_DriverDomeLight) EIC->BindAction(IA_DriverDomeLight, ETriggerEvent::Started, this, &ATSCrewPawn::SendDriverControl, ETSDriverControl::DomeLight, 1.f);
+	if (IA_DriverEngine) EIC->BindAction(IA_DriverEngine, ETriggerEvent::Started, this, &ATSCrewPawn::SendDriverControl, ETSDriverControl::Engine, 1.f);
 	if (IA_DriverHandThrottle) EIC->BindAction(IA_DriverHandThrottle, ETriggerEvent::Triggered, this, &ATSCrewPawn::Input_DriverHandThrottle);
 	if (IA_DriverGyroSet) EIC->BindAction(IA_DriverGyroSet, ETriggerEvent::Triggered, this, &ATSCrewPawn::Input_DriverGyroSet);
 	if (IA_DriverGearUp) EIC->BindAction(IA_DriverGearUp, ETriggerEvent::Started, this, &ATSCrewPawn::SendDriverControl, ETSDriverControl::GearUp, 1.f);
@@ -1286,20 +1287,31 @@ void ATSCrewPawn::UpdateDriverControlHands()
 		}
 	}
 
-	FVector Button;
-	bool bTouching = false;
-	if (Controls->GetPartGrabLocation(UTSDriverControlsComponent::PartHorn, Button))
+	const auto IsTouched = [&](FName PartName, bool bWasTouched)
 	{
-		for (const UTSVRHandComponent* Finger : { LeftHandInteraction.Get(), RightHandInteraction.Get() })
+		FVector Button;
+		bool bTouching = false;
+		if (Controls->GetPartGrabLocation(PartName, Button))
 		{
-			bTouching |= Finger && Finger->IsActive() && FVector::Dist(Finger->GetFingertipLocation(), Button) < (bFingerOnHorn ? 3.f : 2.f);
+			for (const UTSVRHandComponent* Finger : { LeftHandInteraction.Get(), RightHandInteraction.Get() })
+			{
+				bTouching |= Finger && Finger->IsActive() && FVector::Dist(Finger->GetFingertipLocation(), Button) < (bWasTouched ? 3.f : 2.f);
+			}
 		}
-	}
-	if (bTouching != bFingerOnHorn)
+		return bTouching;
+	};
+	const bool bOnHorn = IsTouched(UTSDriverControlsComponent::PartHorn, bFingerOnHorn);
+	if (bOnHorn != bFingerOnHorn)
 	{
-		bFingerOnHorn = bTouching;
-		SendHorn(bTouching);
+		bFingerOnHorn = bOnHorn;
+		SendHorn(bOnHorn);
 	}
+	const bool bOnStarter = IsTouched(UTSDriverControlsComponent::PartStarter, bFingerOnStarter);
+	if (bOnStarter && !bFingerOnStarter)
+	{
+		SendDriverControl(ETSDriverControl::Engine, 1.f);
+	}
+	bFingerOnStarter = bOnStarter;
 }
 
 void ATSCrewPawn::ResetDriverControls()

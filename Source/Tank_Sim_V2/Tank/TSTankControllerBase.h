@@ -648,6 +648,18 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Networking", meta = (ToolTip = "True only on a locally-controlled client, i.e. we must send our aim to the server."))
 	bool ShouldSendAimToServer() const;
 
+	// Whether TurretsAndGunsRotCalculation adds elevation for shell drop. A possessed tank aims with its own
+	// Camera, so there bCameraSeesTarget decides, as before. A crewed or AI tank aims at ReceivedAimPoint and
+	// nobody looks through that Camera: going by it left the gun 1.1 degrees low at 300 m on level ground and
+	// made it jump whenever the hull nodded.
+	UFUNCTION(BlueprintPure, Category = "Networking")
+	bool ShouldAddShellDrop(bool bCameraSeesTarget) const;
+
+	// Aim points further off than this are open sky, not a target, and get no elevation for shell drop. Keep it
+	// just under ATSCrewPawn::AimTraceDistance (1 km), the far end the Gunner's aim uses when it hits nothing.
+	UPROPERTY(EditDefaultsOnly, Category = "Networking")
+	float MaxShellDropRange = 99000.f;
+
 	// True when a player on THIS machine is the Gunner of THIS tank, per the framework's crew
 	// assignment.
 	//
@@ -673,10 +685,15 @@ public:
 	UPROPERTY(BlueprintReadWrite, Category = "Networking")
 	FVector ReceivedAimPoint = FVector::ZeroVector;
 
-	// How far ahead the turret aims before any Gunner has aimed. Only a placeholder target - the
-	// first real aim point replaces it.
+	// How far in front of the gun the turret aims before any Gunner has aimed. The point travels with the
+	// tank, so an unmanned gun stays in line with the hull. Keep it short: the turret Blueprint adds
+	// elevation for shell drop only while the tank's own camera trace hits something, so at 1 km the
+	// barrel jumped 3 degrees whenever the hull nodded. At 20 m that elevation is under 0.1 degrees.
 	UPROPERTY(EditDefaultsOnly, Category = "Networking")
-	float DefaultAimDistance = 100000.f;
+	float DefaultAimDistance = 2000.f;
+
+	// Points an unmanned gun straight ahead; does nothing once anyone has aimed.
+	void UpdateUnmannedAim();
 
 	// Run the Chaos vehicle simulation on the SERVER ONLY, and let clients take the tank's motion
 	// from replication.
@@ -801,6 +818,32 @@ public:
 	// Hardest turn before the tracks would slide (g). Limits how fast it can turn at speed.
 	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Tracked Steering", meta = (EditCondition = "bTrackedSteering", ClampMin = "0.05"))
 	float MaxTurnLateralG = 0.45f;
+
+	// How fast the turn itself builds up and dies away (deg/s per second): the hull's weight against the tracks.
+	// 0 = at once. Estimated by eye, not from a T-72 figure.
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Tracked Steering", meta = (EditCondition = "bTrackedSteering", ClampMin = "0"))
+	float TurnBuildUpRate = 0.f;
+
+	// Next yaw rate on the way from Current to Wanted. BuildUpRate <= 0: straight to Wanted.
+	static float StepTurnRate(float Current, float Wanted, float BuildUpRate, float DeltaTime);
+
+	// How far (cm) the drawn hull rocks, once and softly, as the engine catches and as it comes to rest. 0 = off. Needs driver
+	// controls (UTSDriverControlsComponent). Looks only: the AnimBP adds EngineShakeOffset to the body bone, physics never sees
+	// it. A running engine does not visibly shake a 41 t hull.
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Engine Shake", meta = (ClampMin = "0"))
+	float EngineShudder = 0.f;
+
+	// This frame's rock in tank space (cm). A shift, never a tilt, so the gun keeps its direction. Zero for this
+	// tank's own crew: it would move their sights, and in a headset their view.
+	UPROPERTY(BlueprintReadOnly, Category = "Tank Simulation|Engine Shake")
+	FVector EngineShakeOffset = FVector::ZeroVector;
+
+	// For the AnimBP's update event, which copies it before its Delay node. Zero without a tank (editor preview,
+	// first frames).
+	UFUNCTION(BlueprintPure, Category = "Tank Simulation|Engine Shake")
+	static FVector GetEngineShakeOffset(const ATSTankControllerBase* Tank);
+
+	void UpdateEngineShake();
 
 	// Turning radius of the hull centre (cm) with the inner track one gear lower than the outer one.
 	// InnerRatio <= 0: the inner track is stopped. Partial Steer (0..1) widens the turn.
@@ -1534,6 +1577,12 @@ private:
 	bool bTrackedTurnActive = false;
 	bool bGradualBrakeActive = false;
 	float TrackedYawIntegral = 0.f;
+	// Yaw rate the hull is being held to right now (rad/s); follows the steering at TurnBuildUpRate.
+	float TrackedYawTarget = 0.f;
+
+
+	// Set by the first real aim point, see UpdateUnmannedAim.
+	bool bHasBeenAimed = false;
 
 	// Engine RPM / 10 in one byte, and the current gear. Written by the server only.
 	UPROPERTY(Replicated)

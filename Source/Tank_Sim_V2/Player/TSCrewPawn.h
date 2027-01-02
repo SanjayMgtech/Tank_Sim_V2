@@ -469,6 +469,9 @@ protected:
 	TObjectPtr<UInputAction> IA_DriverDomeLight;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Input|Driver Controls")
+	TObjectPtr<UInputAction> IA_DriverEngine;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Input|Driver Controls")
 	TObjectPtr<UInputAction> IA_DriverGyroSet;
 
 	// --- Manual driving FEEDBACK: what tells the player they have hold of a lever ----------------
@@ -749,6 +752,7 @@ private:
 	float SentClutch = 0.f;
 	bool bSentHorn = false;
 	bool bFingerOnHorn = false;
+	bool bFingerOnStarter = false;
 
 	void Input_AimTurret(const FInputActionValue& Value);
 	void Input_FireMainCannon(const FInputActionValue& Value);

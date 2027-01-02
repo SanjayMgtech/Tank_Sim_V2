@@ -286,3 +286,11 @@ it runs on late joiners and may run twice on a connected client.
 **Graph-editing trap hit here:** node IDs are per GRAPH, not per Blueprint. `K2Node_CallFunction_91` is a
 Play Sound in `EventGraph` and a Make Vector in `SplineMirrorCopy`; `connect_pins` without `graph_name`
 refused it as ambiguous. Pass `graph_name` on every op in a `batch_execute`.
+
+## ✅ Shell drop: decided by the aim, not by the tank's Camera (2026-12-31, all tanks)
+**Was:** `TurretsAndGunsRotCalculation` fed `CalculateBallistix` from `IsThereTarget`, the trace of the tank's own `Camera`. Nobody looks
+through it when a crew or the AI aims, so on level ground the gun lay 1.1 deg low at 300 m (about 6 m) and jumped whenever the hull tipped
+nose-down. **Now:** both `CalculateBallistix` pins ask C++ `ShouldAddShellDrop(IsThereTarget)`: a possessed tank keeps the old rule; otherwise
+drop is added once someone has aimed, unless the point is beyond `MaxShellDropRange` (990 m = the Gunner's ray hit nothing, open sky).
+**Measured:** aimed at 300 m, error 0.0 deg parked and at most 0.2 under full braking; settled T-72 and T-90 shells pass 0.1-0.25 m from the
+point (unsettled ones spread up to ~5 m: `FinalScattering`). Host + Gunner + Driver as three processes agree. Not tested: headset, two PCs.

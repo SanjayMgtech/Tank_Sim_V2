@@ -304,6 +304,7 @@ and map work goes through MCP and loads none of them: read the matching file fir
 | T-72M1 | [docs/claude/t72.md](docs/claude/t72.md) | the T-72 tank: assets, values, credit, what is tested |
 | Steering wheel (Logitech G29) | [docs/claude/wheel-g29.md](docs/claude/wheel-g29.md) | wheel and pedal input, testing it without a wheel |
 | Bass shaker | [docs/claude/bass-shaker.md](docs/claude/bass-shaker.md) | seat vibration: hooking it up, `TSShaker`, what shakes and why |
+| Demo videos | [docs/claude/demo-video.md](docs/claude/demo-video.md) | filming, editing or sending a video of the tank (only when the user asks for one) |
 | Login and user accounts | [docs/claude/accounts.md](docs/claude/accounts.md) | the login screen, trainee / instructor rights, who may host |
 | Sky, weather, environment panel | [docs/claude/environment.md](docs/claude/environment.md) | Ultra Dynamic Sky/Weather, the host ENVIRONMENT panel, `UTSEnvironmentComponent` |
 | Sumerpur terrain, ground and water effect on tanks | [docs/claude/terrain.md](docs/claude/terrain.md) | the Sumerpur map, ground surfaces, water drag, rebuilding or importing terrain |

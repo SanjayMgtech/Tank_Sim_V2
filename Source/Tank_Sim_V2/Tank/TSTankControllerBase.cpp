@@ -305,6 +305,12 @@ bool ATSTankControllerBase::IsTurretSimulatedLocally() const
 	return HasAuthority() || IsLocallyControlled() || IsLocalGunnerOfThisTank();
 }
 
+bool ATSTankControllerBase::ShouldAddShellDrop(bool bCameraSeesTarget) const
+{
+	return IsLocallyControlled() ? bCameraSeesTarget
+		: bHasBeenAimed && FVector::DistSquared(GetMainGunPivotLocation(), ReceivedAimPoint) < FMath::Square(MaxShellDropRange);
+}
+
 bool ATSTankControllerBase::ShouldSendAimToServer() const
 {
 	// Deliberately NOT extended with IsLocalGunnerOfThisTank(). This gates the tank's OWN
@@ -323,6 +329,15 @@ void ATSTankControllerBase::ServerSetAimPoint_Implementation(FVector NewAimPoint
 	// Runs on the server. TurretsAndGunsRotCalculation uses this instead of its own
 	// camera trace for pawns this machine does not locally control.
 	ReceivedAimPoint = NewAimPoint;
+	bHasBeenAimed = true;
+}
+
+void ATSTankControllerBase::UpdateUnmannedAim()
+{
+	if (!bHasBeenAimed)
+	{
+		ReceivedAimPoint = GetMainGunPivotLocation() + GetActorForwardVector() * DefaultAimDistance;
+	}
 }
 
 // =========================================================================
@@ -368,7 +383,7 @@ void ATSTankControllerBase::BeginPlay()
 	// controlled - which, under the crew model, is ALWAYS, because nobody possesses the tank. A
 	// zero default is not "unset" to that maths, it is the world origin, so a tank spawned away
 	// from the origin swung its turret round to point back at it the moment it appeared.
-	ReceivedAimPoint = GetActorLocation() + GetActorForwardVector() * DefaultAimDistance;
+	UpdateUnmannedAim();
 
 	ApplyVehicleSimulationAuthorityPolicy();
 	if ((bTrackedSteering || bGradualBrake) && GetVehicleMovementComponent())
@@ -399,7 +414,10 @@ void ATSTankControllerBase::BeginPlay()
 
 void ATSTankControllerBase::Tick(float InDeltaSeconds)
 {
-	// Super FIRST, deliberately. AActor::Tick is what dispatches the Blueprint's Event Tick, and
+	// Before Super: the Blueprint's Event Tick reads this frame's aim point.
+	UpdateUnmannedAim();
+
+	// Super FIRST after that, deliberately. AActor::Tick is what dispatches the Blueprint's Event Tick, and
 	// that is where TurretsAndGunsRotCalculation writes this frame's turret angle. Capturing before
 	// it would put a sight riding the turret one frame behind the barrel it is bolted to.
 	Super::Tick(InDeltaSeconds);
@@ -411,6 +429,7 @@ void ATSTankControllerBase::Tick(float InDeltaSeconds)
 	// view renders should show this frame's state, not last frame's.
 	UpdateInteriorControlState(InDeltaSeconds);
 	UpdateInteriorGauges(InDeltaSeconds);
+	UpdateEngineShake();
 	UpdateInteriorLamps();
 	UpdateHeadlightShadows();
 	UpdateClosedCabinView();
@@ -1192,6 +1211,7 @@ void ATSTankControllerBase::BP_AimTurret_Implementation(FVector_NetQuantize AimP
 	// So the framework's aim request lands in the same variable the verified multiplayer aim fix
 	// uses, and the turret maths downstream is untouched.
 	ReceivedAimPoint = AimPoint;
+	bHasBeenAimed = true;
 }
 
 void ATSTankControllerBase::BP_FireMainCannon_Implementation()
@@ -1337,9 +1357,15 @@ void ATSTankControllerBase::UpdateInteriorGauges(float DeltaTime)
 	{
 		UChaosWheeledVehicleMovementComponent* Move = Cast<UChaosWheeledVehicleMovementComponent>(GetVehicleMovementComponent());
 		const bool bEngineRuns = Move && !bWrecked;
-		RepEngineRPMTens = bEngineRuns
-			? static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(Move->GetEngineRotationSpeed() / 10.f), 0, 255)) : 0;
 		const UTSDriverControlsComponent* Controls = GetDriverControls();
+		if (!bEngineRuns)
+		{
+			RepEngineRPMTens = 0;
+		}
+		else if (!Controls || Controls->IsEngineOn())	// otherwise keep what it was switched off at: the run-down starts there
+		{
+			RepEngineRPMTens = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(Move->GetEngineRotationSpeed() / 10.f), 0, 255));
+		}
 		const int32 Gear = !bEngineRuns ? 0 : Controls && Controls->IsManualGears() ? Controls->GetSelectedGear() : Move->GetCurrentGear();
 		RepEngineGear = static_cast<int8>(FMath::Clamp(Gear, -127, 127));
 	}
@@ -1488,7 +1514,7 @@ void ATSTankControllerBase::UpdateInteriorLamps()
 		FTSInteriorLampInputs In;
 		if (const UChaosWheeledVehicleMovementComponent* Move = Cast<UChaosWheeledVehicleMovementComponent>(GetVehicleMovementComponent()))
 		{
-			In.EngineRPM = Move->GetEngineRotationSpeed();
+			In.EngineRPM = GetInteriorGaugeValue(ETSInteriorGaugeSource::EngineRPM);
 			In.MaxRPM = Move->EngineSetup.MaxRPM;
 			In.Gear = Move->GetCurrentGear();
 			In.ForwardSpeedCm = Move->GetForwardSpeed();
@@ -1556,7 +1582,10 @@ float ATSTankControllerBase::GetInteriorGaugeValue(ETSInteriorGaugeSource Source
 	case ETSInteriorGaugeSource::SpeedKmh:
 		return FMath::Abs(FVector::DotProduct(GetVelocity(), GetActorForwardVector())) * 0.036f;
 	case ETSInteriorGaugeSource::EngineRPM:
-		return RepEngineRPMTens * 10.f;
+	{
+		const UTSDriverControlsComponent* Controls = bWrecked ? nullptr : GetDriverControls();
+		return Controls ? Controls->GetShownEngineRPM(RepEngineRPMTens * 10.f) : RepEngineRPMTens * 10.f;
+	}
 	case ETSInteriorGaugeSource::Gear:
 		return FMath::Max<float>(RepEngineGear, 0.f);
 	default:
@@ -1738,6 +1767,25 @@ float ATSTankControllerBase::ComputeTrackedTurnRadius(float GaugeCm, float Outer
 	return FullLock / FMath::Clamp(Steer, 0.05f, 1.f);
 }
 
+FVector ATSTankControllerBase::GetEngineShakeOffset(const ATSTankControllerBase* Tank)
+{
+	return Tank ? Tank->EngineShakeOffset : FVector::ZeroVector;
+}
+
+void ATSTankControllerBase::UpdateEngineShake()
+{
+	const UTSDriverControlsComponent* Controls = EngineShudder > 0.f ? GetDriverControls() : nullptr;
+	const bool bSeenFromOutside = !bWrecked && GetLocalCrewRoleOnThisTank() == ETSCrewRole::None;
+	// Mostly up and down with some fore and aft: the T-72's engine lies across the hull.
+	EngineShakeOffset = Controls && bSeenFromOutside
+		? FVector(0.5f, 0.f, 0.85f) * (EngineShudder * Controls->GetEngineShudder()) : FVector::ZeroVector;
+}
+
+float ATSTankControllerBase::StepTurnRate(float Current, float Wanted, float BuildUpRate, float DeltaTime)
+{
+	return BuildUpRate > 0.f ? FMath::FInterpConstantTo(Current, Wanted, DeltaTime, BuildUpRate) : Wanted;
+}
+
 UTSDriverControlsComponent* ATSTankControllerBase::GetDriverControls() const
 {
 	return FindComponentByClass<UTSDriverControlsComponent>();
@@ -1769,16 +1817,36 @@ void ATSTankControllerBase::UpdateTrackedSteering(float DeltaTime)
 	const bool bDriverHasGearbox = Controls && Controls->OwnsGearbox();
 	const FVector2D Drive = DriveControl->GetCurrentDriveInput();
 	const float Steer = FMath::Abs(Drive.Y);
-	if (Steer < 0.05f)
+	const bool bNoSteering = Controls && !Controls->IsEngineRunning();	// it is the engine that steers a tank
+	const auto HoldYawRate = [&](float WantedYaw)
 	{
+		TrackedYawTarget = StepTurnRate(TrackedYawTarget, WantedYaw, FMath::DegreesToRadians(TurnBuildUpRate), DeltaTime);
+		const float Error = TrackedYawTarget - FVector::DotProduct(MeshComp->GetPhysicsAngularVelocityInRadians(), GetActorUpVector());
+		TrackedYawIntegral = FMath::Clamp(TrackedYawIntegral + Error * DeltaTime * 4.f, -1.f, 1.f);
+		Move->SetYawInput(Error * 1.5f + TrackedYawIntegral);
+	};
+
+	if (Steer < 0.05f || bNoSteering)
+	{
+		if (bNoSteering)
+		{
+			Move->SetYawInput(0.f);	// TurningControl has set it
+		}
 		if (bTrackedTurnActive)
 		{
 			bTrackedTurnActive = false;
-			TrackedYawIntegral = 0.f;
-			Move->SetYawInput(0.f);
 			if (!bDriverHasGearbox)
 			{
 				Move->SetUseAutomaticGears(true);
+			}
+		}
+		if (TrackedYawTarget != 0.f)
+		{
+			HoldYawRate(0.f);
+			if (TrackedYawTarget == 0.f)
+			{
+				TrackedYawIntegral = 0.f;
+				Move->SetYawInput(0.f);
 			}
 		}
 		return;
@@ -1835,11 +1903,7 @@ void ATSTankControllerBase::UpdateTrackedSteering(float DeltaTime)
 	// Yaw rate that puts the hull on that radius, no faster than the ground can hold it.
 	const UTSTankGroundComponent* Ground = FindComponentByClass<UTSTankGroundComponent>();
 	const float GripLimit = MaxTurnLateralG * (Ground ? Ground->GetTurnGrip() : 1.f) * 980.f / FMath::Max(FMath::Abs(Speed), 1.f);
-	const float WantedYaw = FMath::Clamp(Speed / TurnRadius, -GripLimit, GripLimit) * FMath::Sign(Drive.Y);
-	const float YawRate = FVector::DotProduct(MeshComp->GetPhysicsAngularVelocityInRadians(), GetActorUpVector());
-	const float Error = WantedYaw - YawRate;
-	TrackedYawIntegral = FMath::Clamp(TrackedYawIntegral + Error * DeltaTime * 4.f, -1.f, 1.f);
-	Move->SetYawInput(Error * 1.5f + TrackedYawIntegral);
+	HoldYawRate(FMath::Clamp(Speed / TurnRadius, -GripLimit, GripLimit) * FMath::Sign(Drive.Y));
 }
 
 void ATSTankControllerBase::UpdateGradualBrake()

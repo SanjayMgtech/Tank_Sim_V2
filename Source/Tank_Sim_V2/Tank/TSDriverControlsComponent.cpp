@@ -10,6 +10,8 @@
 #include "GameFramework/GameStateBase.h"
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
+#include "Particles/ParticleSystemComponent.h"
+#include "Player/TSTankPlayerController.h"
 #include "Player/TSTankPlayerState.h"
 #include "Tank/TSTankControlComponent.h"
 #include "Tank/TSTankControllerBase.h"
@@ -36,6 +38,12 @@ namespace
 	constexpr float SelectorSteps = 8.f;
 
 	constexpr int32 MilsPerTurn = 6000;
+
+	// The start, estimated: the starter's speed, then how long the engine jumps past idle and settles.
+	constexpr float CrankRPM = 180.f;
+	constexpr float CatchSeconds = 0.4f;
+	constexpr float SettleSeconds = 1.f;
+	constexpr float CatchOvershoot = 1.25f;
 }
 
 const FName UTSDriverControlsComponent::PartGearLever(TEXT("GearLever"));
@@ -45,6 +53,7 @@ const FName UTSDriverControlsComponent::PartTurnSwitch(TEXT("TurnSwitch"));
 const FName UTSDriverControlsComponent::PartHandThrottle(TEXT("HandThrottle"));
 const FName UTSDriverControlsComponent::PartDomeSwitch(TEXT("DomeSwitch"));
 const FName UTSDriverControlsComponent::PartGyroKnob(TEXT("GyroKnob"));
+const FName UTSDriverControlsComponent::PartStarter(TEXT("Starter"));
 
 UTSDriverControlsComponent::UTSDriverControlsComponent()
 {
@@ -66,11 +75,17 @@ void UTSDriverControlsComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProp
 	DOREPLIFETIME(UTSDriverControlsComponent, RepHandThrottle);
 	DOREPLIFETIME(UTSDriverControlsComponent, bDomeLight);
 	DOREPLIFETIME(UTSDriverControlsComponent, GyroSetMils);
+	DOREPLIFETIME(UTSDriverControlsComponent, bEngineOn);
+	DOREPLIFETIME(UTSDriverControlsComponent, EngineSwitchTime);
 }
 
 void UTSDriverControlsComponent::BeginPlay()
 {
 	Super::BeginPlay();
+	if (GetOwner()->HasAuthority())
+	{
+		bEngineOn = bEngineOnAtStart;
+	}
 	FindParts();
 
 	TInlineComponentArray<USkeletalMeshComponent*> Meshes(GetOwner());
@@ -120,6 +135,19 @@ void UTSDriverControlsComponent::FindParts()
 		{
 			DomeLight = Cast<ULightComponent>(Scene);
 			DomeIntensity = DomeLight.IsValid() ? DomeLight->Intensity : 0.f;
+		}
+		else if (Name == TEXT("TankEngine"))
+		{
+			EngineAudio = Cast<UAudioComponent>(Scene);
+			EngineVolume = EngineAudio.IsValid() ? EngineAudio->VolumeMultiplier : 1.f;
+			EnginePitch = EngineAudio.IsValid() ? EngineAudio->PitchMultiplier : 1.f;
+		}
+		else if (Name.StartsWith(TEXT("P_Exhaust")))
+		{
+			if (UFXSystemComponent* Exhaust = Cast<UFXSystemComponent>(Scene))
+			{
+				Exhausts.Add(Exhaust);
+			}
 		}
 		else if (Name == TEXT("GyroDrum"))
 		{
@@ -217,6 +245,80 @@ int32 UTSDriverControlsComponent::GetGyroReading() const
 	return ComputeGyroReading(GetOwner() ? GetOwner()->GetActorRotation().Yaw : 0.f, GyroSetMils);
 }
 
+double UTSDriverControlsComponent::GetServerTime() const
+{
+	const UWorld* World = GetWorld();
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	return GameState ? GameState->GetServerWorldTimeSeconds() : World ? World->GetTimeSeconds() : 0.0;
+}
+
+float UTSDriverControlsComponent::GetSecondsSinceEngineSwitch() const
+{
+	// A client's idea of the server's time can be slightly behind.
+	return static_cast<float>(FMath::Max(GetServerTime() - EngineSwitchTime, 0.0));
+}
+
+float UTSDriverControlsComponent::GetIdleRPM() const
+{
+	const UChaosWheeledVehicleMovementComponent* Move = GetOwner() ? GetOwner()->FindComponentByClass<UChaosWheeledVehicleMovementComponent>() : nullptr;
+	return Move ? Move->EngineSetup.EngineIdleRPM : 800.f;
+}
+
+bool UTSDriverControlsComponent::IsEngineRunning() const
+{
+	return bEngineOn && GetSecondsSinceEngineSwitch() >= EngineCrankSeconds + CatchSeconds + SettleSeconds;
+}
+
+float UTSDriverControlsComponent::GetEngineShudder() const
+{
+	return ComputeEngineShudder(bEngineOn, GetSecondsSinceEngineSwitch(), EngineCrankSeconds, EngineStopSeconds);
+}
+
+float UTSDriverControlsComponent::GetShownEngineRPM(float RunningRPM) const
+{
+	return ComputeEngineRPM(bEngineOn, GetSecondsSinceEngineSwitch(), EngineCrankSeconds, EngineStopSeconds, GetIdleRPM(), RunningRPM);
+}
+
+float UTSDriverControlsComponent::ComputeEngineRPM(bool bOn, float Seconds, float CrankSeconds, float StopSeconds, float IdleRPM, float RunningRPM)
+{
+	if (!bOn)
+	{
+		return RunningRPM * FMath::Clamp(1.f - Seconds / StopSeconds, 0.f, 1.f);
+	}
+	if (Seconds < CrankSeconds)
+	{
+		// Uneven, because the starter fights the compression.
+		return CrankRPM * FMath::Min(Seconds / 0.25f, 1.f) * (1.f + 0.15f * FMath::Sin(Seconds * 5.f * UE_TWO_PI));
+	}
+	const float Caught = Seconds - CrankSeconds;
+	if (Caught < CatchSeconds)
+	{
+		return FMath::Lerp(CrankRPM, IdleRPM * CatchOvershoot, FMath::SmoothStep(0.f, CatchSeconds, Caught));
+	}
+	return Caught < CatchSeconds + SettleSeconds
+		? FMath::Lerp(IdleRPM * CatchOvershoot, IdleRPM, FMath::SmoothStep(0.f, SettleSeconds, Caught - CatchSeconds)) : RunningRPM;
+}
+
+float UTSDriverControlsComponent::ComputeEngineShudder(bool bOn, float Seconds, float CrankSeconds, float StopSeconds)
+{
+	// One soft rock, up and back: as it catches, and over the last turns before it stands. Starts and ends without a jerk.
+	const float X = (Seconds - (bOn ? CrankSeconds : StopSeconds * 0.75f)) / 0.8f;
+	return X <= 0.f || X >= 1.f ? 0.f : FMath::Sin(X * UE_TWO_PI) * (1.f - FMath::Cos(X * UE_TWO_PI)) / 1.3f;
+}
+
+void UTSDriverControlsComponent::WarnEngineOff(const ATSTankControllerBase& Tank)
+{
+	const UTSTankCrewComponent* Crew = Tank.FindComponentByClass<UTSTankCrewComponent>();
+	const ATSTankPlayerState* Driver = Crew ? Crew->GetOccupant(ETSCrewRole::Driver) : nullptr;
+	ATSTankPlayerController* Controller = Driver ? Cast<ATSTankPlayerController>(Driver->GetOwner()) : nullptr;
+	const double Now = GetServerTime();
+	if (Controller && Now >= NextEngineOffWarning)
+	{
+		NextEngineOffWarning = Now + 3.0;
+		Controller->ClientDriverControlRefused(ETSDriverControlResult::EngineOff);
+	}
+}
+
 float UTSDriverControlsComponent::ComputeDriveWithHandThrottle(float Drive, float HandThrottle)
 {
 	return Drive < -0.01f ? Drive : FMath::Max(Drive, HandThrottle);
@@ -296,6 +398,24 @@ ETSDriverControlResult UTSDriverControlsComponent::ApplyControl(ETSDriverControl
 		bDomeLight = !bDomeLight;
 		return ETSDriverControlResult::Done;
 
+	case ETSDriverControl::Engine:
+	{
+		// Let a start or a stop finish first.
+		const float Seconds = GetSecondsSinceEngineSwitch();
+		if (bEngineOn ? !IsEngineRunning() : Seconds < EngineStopSeconds)
+		{
+			return ETSDriverControlResult::Done;
+		}
+		if (!bEngineOn && bManualGears && GearLever != 0 && !IsClutchDown())
+		{
+			return ETSDriverControlResult::NeedsNeutral;
+		}
+		bEngineOn = !bEngineOn;
+		EngineSwitchTime = GetServerTime();
+		UE_LOG(LogTankSim, Log, TEXT("[DriverControls] %s: engine %s"), *GetNameSafe(GetOwner()), bEngineOn ? TEXT("starting") : TEXT("stopping"));
+		return ETSDriverControlResult::Done;
+	}
+
 	case ETSDriverControl::ParkingBrake:
 		bParkingBrake = !bParkingBrake;
 		break;
@@ -359,6 +479,11 @@ void UTSDriverControlsComponent::ResetControls()
 	TurnSignal = 0;
 	RepHandThrottle = 0;
 	bDomeLight = false;
+	if (!bEngineOn)
+	{
+		bEngineOn = true;
+		EngineSwitchTime = -1000.0;
+	}
 	if (bHorn)
 	{
 		bHorn = false;
@@ -382,8 +507,9 @@ bool UTSDriverControlsComponent::ApplyToVehicle(ATSTankControllerBase& Tank, UCh
 {
 	bGearLocked = IsLockedInGear(Move, GearLever);
 
+	const bool bRunning = IsEngineRunning();
 	const float Grip = ComputeClutchGrip(GetClutch());
-	if (Tank.IsWrecked() || (!bManualGears && !bParkingBrake && RepHandThrottle == 0 && Grip >= 1.f))
+	if (Tank.IsWrecked() || (bRunning && !bManualGears && !bParkingBrake && RepHandThrottle == 0 && Grip >= 1.f))
 	{
 		if (bOverriding)
 		{
@@ -405,13 +531,24 @@ bool UTSDriverControlsComponent::ApplyToVehicle(ATSTankControllerBase& Tank, UCh
 		AutoGearBeforeClutch = FMath::Max(Move.GetCurrentGear(), 1);
 	}
 
-	Drive = ComputeDriveWithHandThrottle(Drive, GetHandThrottle());
+	if (!bRunning)
+	{
+		if (!bEngineOn && Drive > 0.3f)
+		{
+			WarnEngineOff(Tank);
+		}
+		Drive = FMath::Min(Drive, 0.f);
+	}
+	else
+	{
+		Drive = ComputeDriveWithHandThrottle(Drive, GetHandThrottle());
+	}
 
 	// The brake pedal must never select reverse here.
 	Move.bReverseAsBrake = false;
 
 	// With automatic gears a negative input is brake first and reverse once stopped; by hand it is only the brake.
-	const bool bAutoReverse = !bManualGears && Drive < -0.01f && Move.GetForwardSpeed() < 50.f;
+	const bool bAutoReverse = bRunning && !bManualGears && Drive < -0.01f && Move.GetForwardSpeed() < 50.f;
 	int32 Gear = GearLever;
 	if (!bManualGears)
 	{
@@ -421,7 +558,7 @@ bool UTSDriverControlsComponent::ApplyToVehicle(ATSTankControllerBase& Tank, UCh
 		}
 		Gear = bAutoReverse ? -1 : AutoGearBeforeClutch;
 	}
-	const bool bEngaged = Grip > 0.f && Gear != 0;
+	const bool bEngaged = bRunning && Grip > 0.f && Gear != 0;
 	Move.SetUseAutomaticGears(!bManualGears && bEngaged);
 	if (bManualGears || !bEngaged || Move.GetTargetGear() == 0 || (Move.GetTargetGear() < 0) != (Gear < 0))
 	{
@@ -429,7 +566,9 @@ bool UTSDriverControlsComponent::ApplyToVehicle(ATSTankControllerBase& Tank, UCh
 	}
 
 	const float Speed = FMath::Abs(Move.GetForwardSpeed());
-	const float Brake = bParkingBrake ? 1.f : bAutoReverse ? 0.f : FMath::Clamp(-Drive, 0.f, 1.f);
+	// With automatic gears nobody can leave it in gear, so a dead engine holds the stopped tank.
+	const bool bHeld = bParkingBrake || (!bRunning && !bManualGears && Speed < 30.f);
+	const float Brake = bHeld ? 1.f : bAutoReverse ? 0.f : FMath::Clamp(-Drive, 0.f, 1.f);
 	float Throttle = FMath::Clamp(bAutoReverse ? -Drive : Drive, 0.f, 1.f);
 	if (bEngaged)
 	{
@@ -574,6 +713,7 @@ void UTSDriverControlsComponent::TickComponent(float DeltaTime, ELevelTick TickT
 
 	UpdateTurnLamps();
 	UpdateDomeLight();
+	UpdateEngineEffects();
 	if (USceneComponent* Drum = GyroDrum.Get())
 	{
 		// The drum keeps its direction while the hull turns round it.
@@ -607,6 +747,7 @@ void UTSDriverControlsComponent::TickComponent(float DeltaTime, ELevelTick TickT
 	MoveGearLever(bManualGears ? GearLever : ShownAutoGear, DeltaTime);
 	MovePart(PartBrakeLatch, bParkingBrake ? 1.f : 0.f, DeltaTime);
 	MovePart(PartHorn, bHorn ? 1.f : 0.f, DeltaTime);
+	MovePart(PartStarter, bEngineOn && GetSecondsSinceEngineSwitch() < EngineCrankSeconds ? 1.f : 0.f, DeltaTime);
 	MovePart(PartTurnSwitch, (TurnSignal + 1) * 0.5f, DeltaTime);
 	MovePart(PartHandThrottle, GetHandThrottle(), DeltaTime);
 	MovePart(PartDomeSwitch, bDomeLight ? 1.f : 0.f, DeltaTime);
@@ -655,6 +796,34 @@ void UTSDriverControlsComponent::UpdateDomeLight()
 	{
 		// Not SetVisibility: the crew-only rule for the interior owns that.
 		DomeLight->SetIntensity(bDomeLight ? DomeIntensity : 0.f);
+	}
+}
+
+void UTSDriverControlsComponent::UpdateEngineEffects()
+{
+	// The Blueprint plays the idling engine all the time. Below idle, slow that sound down and turn it off.
+	const float Idle = GetIdleRPM();
+	const float Sound = FMath::Clamp(GetShownEngineRPM(Idle) / Idle, 0.f, 1.f);
+	if (Sound != ShownEngineSound)
+	{
+		ShownEngineSound = Sound;
+		if (UAudioComponent* Audio = EngineAudio.Get())
+		{
+			Audio->SetVolumeMultiplier(EngineVolume * FMath::Sqrt(Sound));
+			Audio->SetPitchMultiplier(EnginePitch * FMath::Lerp(0.4f, 1.f, Sound));
+		}
+	}
+	const bool bSmoke = bEngineOn && GetSecondsSinceEngineSwitch() >= EngineCrankSeconds;
+	if (bSmoke != bExhaustsOn)
+	{
+		bExhaustsOn = bSmoke;
+		for (const TWeakObjectPtr<UFXSystemComponent>& Exhaust : Exhausts)
+		{
+			if (Exhaust.IsValid())
+			{
+				bSmoke ? Exhaust->Activate(true) : Exhaust->Deactivate();
+			}
+		}
 	}
 }
 

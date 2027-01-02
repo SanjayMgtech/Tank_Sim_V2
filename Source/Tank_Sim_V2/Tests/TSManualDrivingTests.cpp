@@ -1023,7 +1023,39 @@ bool FTSDriverControlsTest::RunTest(const FString& Parameters)
 	Controls->ApplyControl(ETSDriverControl::GyroSet, -20.f);
 	TestEqual(TEXT("gyro: one mark back from zero"), Controls->GetGyroReading(), 5980);
 
+	// Engine: cranks, catches past idle, settles, then the vehicle's own speed; runs down from where it was.
+	const auto On = [](float Seconds) { return C::ComputeEngineRPM(true, Seconds, 1.5f, 1.6f, 800.f, 1200.f); };
+	const auto Off = [](float Seconds) { return C::ComputeEngineRPM(false, Seconds, 1.5f, 1.6f, 800.f, 1200.f); };
+	TestTrue(TEXT("engine: the starter turns it slowly"), On(0.f) == 0.f && On(1.f) > 100.f && On(1.f) < 250.f);
+	TestTrue(TEXT("engine: catches past idle"), On(1.9f) > 950.f);
+	TestTrue(TEXT("engine: settles at idle"), FMath::IsNearlyEqual(On(2.89f), 800.f, 5.f));
+	TestEqual(TEXT("engine: then its own speed"), On(3.f), 1200.f);
+	TestTrue(TEXT("engine: runs down and stands"), Off(0.f) == 1200.f && FMath::IsNearlyEqual(Off(0.8f), 600.f, 1.f) && Off(2.f) == 0.f);
+	TestTrue(TEXT("shudder: none while cranking or running"), C::ComputeEngineShudder(true, 1.4f, 1.5f, 1.6f) == 0.f && C::ComputeEngineShudder(true, 60.f, 1.5f, 1.6f) == 0.f);
+	TestTrue(TEXT("shudder: as it catches"), C::ComputeEngineShudder(true, 1.77f, 1.5f, 1.6f) > 0.9f);
+	TestTrue(TEXT("shudder: as it comes to rest"), C::ComputeEngineShudder(false, 1.47f, 1.5f, 1.6f) > 0.9f);
+	int32 Swings = 0;
+	float LargestStep = 0.f;
+	float LargestRock = 0.f;
+	for (float Time = 1.5f, Last = 0.f; Time < 4.f; Time += 1.f / 90.f)
+	{
+		const float Rock = C::ComputeEngineShudder(true, Time, 1.5f, 1.6f);
+		Swings += Rock * Last < 0.f ? 1 : 0;
+		LargestStep = FMath::Max(LargestStep, FMath::Abs(Rock - Last));
+		LargestRock = FMath::Max(LargestRock, FMath::Abs(Rock));
+		Last = Rock;
+	}
+	TestEqual(TEXT("shudder: one rock, up and back"), Swings, 1);
+	TestTrue(TEXT("shudder: soft, and never further than the set size"), LargestStep < 0.2f && LargestRock <= 1.01f);
+	TestTrue(TEXT("engine runs from the start"), Controls->IsEngineOn());
+	Controls->ApplyControl(ETSDriverControl::Clutch, 1.f);
+	Controls->ApplyControl(ETSDriverControl::SelectGear, 2.f);
+	Controls->ApplyControl(ETSDriverControl::Clutch, 0.f);
+	Controls->ApplyControl(ETSDriverControl::Engine, 1.f);
+	TestTrue(TEXT("engine switched off"), !Controls->IsEngineOn() && !Controls->IsEngineRunning());
+
 	Controls->ResetControls();
+	TestTrue(TEXT("reset: engine runs"), Controls->IsEngineOn() && Controls->IsEngineRunning());
 	TestTrue(TEXT("reset: signal, throttle and light off"), Controls->GetTurnSignal() == 0 && Controls->GetHandThrottle() == 0.f && !Controls->IsDomeLightOn());
 	TestTrue(TEXT("reset: automatic, released"), !Controls->IsManualGears() && !Controls->IsParkingBrakeOn() && Controls->GetClutch() == 0.f && !Controls->OwnsGearbox());
 	return true;

@@ -7,11 +7,12 @@
 //  - 7->6, 6->5 and 5->4 are locked while the engine would turn too fast, and a lamp left of the periscope says so;
 //  - the brake pedal is parked on a toothed latch;
 //  - the hand throttle holds the fuel where it is set, on top of the pedal: handle forward = more;
+//  - the starter turns the engine until it catches; without a running engine there is no drive and no steering;
 //  - the GPK-59 gyro shows the hull's heading on a drum of 60-00 mils, 20 to a small mark; its knob sets the reading.
 // The real tank has no automatic gears. They stay the default here; the selector then follows the gearbox.
 //
 // Server decides, everyone sees. Moving parts are Blueprint components (all optional), found by name: DriverPart_<Clutch,
-// Brake, Fuel, GearLever, BrakeLatch, Horn, TurnSwitch, HandThrottle, DomeSwitch>, each travelling to its sibling scene
+// Brake, Fuel, GearLever, BrakeLatch, Horn, TurnSwitch, HandThrottle, DomeSwitch, Starter>, each travelling to its sibling scene
 // component DriverPart_<name>_Worked. Also by name: GyroDrum (turned), TurnLamp_<Left|Right|Switch>* (blink),
 // DomeLamp* (glow) and the light component DriverDomeLight. DriverPart_GearLever_Notch: the lever at rest, leaned into its
 // notch; the lever leaves the notch, runs along the plate and drops into the next one.
@@ -25,6 +26,7 @@ class ATSTankControllerBase;
 class ATSTankPlayerState;
 class UAudioComponent;
 class UChaosWheeledVehicleMovementComponent;
+class UFXSystemComponent;
 class ULightComponent;
 class UPrimitiveComponent;
 class USceneComponent;
@@ -44,7 +46,8 @@ enum class ETSDriverControl : uint8
 	DomeLight,		// toggles
 	GyroSet,		// value in mils is added to the reading
 	SelectGear,		// value is the gear, -1..7, from a gear lever that jumps between them. Takes the automatic gearbox out
-	BrakePedal		// value 0 (up) .. 1 (down): only where the pedal is shown. Braking itself comes with the drive input
+	Engine,			// starts or stops it
+	BrakePedal		// last: checked by ServerDriverControl_Validate. Value 0 (up) .. 1 (down): only where the pedal is shown. Braking itself comes with the drive input
 };
 
 UENUM()
@@ -55,7 +58,9 @@ enum class ETSDriverControlResult : uint8
 	NeedsManual,	// the automatic gearbox has the selector
 	NeedsClutch,
 	EndOfTravel,
-	TooFast			// the selector is locked
+	TooFast,		// the selector is locked
+	NeedsNeutral,	// the starter would push the tank
+	EngineOff
 };
 
 UCLASS(ClassGroup = (TankSimulation), meta = (BlueprintSpawnableComponent))
@@ -90,6 +95,25 @@ public:
 	float GetClutch() const { return RepClutch / 255.f; }
 	float GetHandThrottle() const { return RepHandThrottle / 255.f; }
 	bool IsDomeLightOn() const { return bDomeLight; }
+
+	// Switched on, also while the starter still turns it.
+	bool IsEngineOn() const { return bEngineOn; }
+
+	// Runs by itself: only now can it drive and steer the tank.
+	bool IsEngineRunning() const;
+
+	// The jerk as it catches or comes to rest, for things that happen once per jerk.
+	bool IsEngineShuddering() const { return FMath::Abs(GetEngineShudder()) > 0.05f; }
+
+	// -1..1, dying away.
+	float GetEngineShudder() const;
+
+	// What the rev counter shows and everybody hears. RunningRPM: the vehicle's own, which never stops idling.
+	float GetShownEngineRPM(float RunningRPM) const;
+
+	// Pure, tested. Seconds: since the switch. RunningRPM: what it turns at, or turned at when it was switched off.
+	static float ComputeEngineRPM(bool bOn, float Seconds, float CrankSeconds, float StopSeconds, float IdleRPM, float RunningRPM);
+	static float ComputeEngineShudder(bool bOn, float Seconds, float CrankSeconds, float StopSeconds);
 
 	// -1 left, 0 off, 1 right.
 	int32 GetTurnSignal() const { return TurnSignal; }
@@ -150,6 +174,7 @@ public:
 	static const FName PartHandThrottle;
 	static const FName PartDomeSwitch;
 	static const FName PartGyroKnob;
+	static const FName PartStarter;
 
 	// How near a hand must be to a part to work it in VR, cm.
 	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Driver Controls", meta = (ClampMin = "1.0"))
@@ -161,6 +186,17 @@ protected:
 	// Above this the selector cannot leave 7, 6 or 5 downwards.
 	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Driver Controls")
 	float DownshiftLockRpm = 1500.f;
+
+	// The tank comes into the match with the engine running, so a player can drive off at once.
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Driver Controls")
+	bool bEngineOnAtStart = true;
+
+	// How long the starter turns before the engine catches, and how long it runs down (estimated).
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Driver Controls", meta = (ClampMin = "0.1"))
+	float EngineCrankSeconds = 1.5f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Driver Controls", meta = (ClampMin = "0.1"))
+	float EngineStopSeconds = 1.6f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Tank Simulation|Driver Controls")
 	TObjectPtr<USoundBase> HornSound;
@@ -192,6 +228,11 @@ private:
 	void MoveGearLever(int32 Gear, float DeltaTime);
 	void UpdateTurnLamps();
 	void UpdateDomeLight();
+	void UpdateEngineEffects();
+	double GetServerTime() const;
+	float GetSecondsSinceEngineSwitch() const;
+	float GetIdleRPM() const;
+	void WarnEngineOff(const ATSTankControllerBase& Tank);
 	bool IsLockedInGear(const UChaosWheeledVehicleMovementComponent& Move, int32 Gear) const;
 	void SetManualGears(bool bManual, const UChaosWheeledVehicleMovementComponent* Move);
 
@@ -222,6 +263,13 @@ private:
 	UPROPERTY(Replicated)
 	bool bDomeLight = false;
 
+	UPROPERTY(Replicated)
+	bool bEngineOn = true;
+
+	// Server world time of the last switch, so that every machine shows the same moment of the start.
+	UPROPERTY(Replicated)
+	double EngineSwitchTime = -1000.0;
+
 	// Added to the hull's heading, 0..5999.
 	UPROPERTY(Replicated)
 	int16 GyroSetMils = 0;
@@ -243,12 +291,21 @@ private:
 	float DomeIntensity = 0.f;
 	int32 ShownDomeLight = -1;
 
+	// The tank's own engine sound and smoke, which know nothing of a stopped engine.
+	TWeakObjectPtr<UAudioComponent> EngineAudio;
+	float EngineVolume = 1.f;
+	float EnginePitch = 1.f;
+	float ShownEngineSound = 1.f;
+	TArray<TWeakObjectPtr<UFXSystemComponent>> Exhausts;
+	bool bExhaustsOn = true;
+
 	TWeakObjectPtr<USceneComponent> GyroDrum;
 	FQuat GyroRest = FQuat::Identity;
 
 	// Server only.
 	bool bGearLocked = false;
 	bool bOverriding = false;
+	double NextEngineOffWarning = 0.0;
 	int32 AutoGearBeforeClutch = 1;
 
 	// Selector position shown with automatic gears.

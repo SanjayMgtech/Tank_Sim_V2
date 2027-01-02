@@ -16,6 +16,7 @@ wheel -> `TSWheel_*` keys -> `IMC_Driver` -> `IA_Wheel*` actions -> `ComputeWhee
 | Square / circle / triangle | `TSWheel_Button1` / `2` / `3` | `IA_DriverManualGears` / `ParkingBrake` / `Horn` | manual gears / parking brake / horn (T-72) |
 | R2 / L2 | `TSWheel_Button6` / `7` | `IA_DriverGearUp` / `GearDown` | gear up / down, clutch pressed (T-72) |
 | L3 / R3 | `TSWheel_Button11` / `10` | `IA_DriverTurnLeft` / `TurnRight` | turn signal switch (T-72) |
+| Share | `TSWheel_Button8` | `IA_DriverEngine` | start / stop the engine (T-72) |
 | Options | `TSWheel_Button9` | `IA_DriverDomeLight` | dome light (T-72) |
 | + / - | `TSWheel_Button19` / `20` | `IA_DriverHandThrottle` | hand throttle, hold (T-72) |
 | Driving Force Shifter 1-6 | `TSWheel_Button12`..`17` | `IA_DriverShifter` | that gear (T-72) |

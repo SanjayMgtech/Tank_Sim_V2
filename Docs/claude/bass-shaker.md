@@ -30,6 +30,7 @@ It never picks another output by itself: a missing one is looked for every 2 s, 
 | Tracks | speed / link length, 20-80 Hz, full at 40 km/h | 13.7 cm link (RMSh track) from memory, not confirmed by a source; the later UMSh is 16.4 cm |
 | Rough ground, hard braking | low rumble from the hull's acceleration | our tank's movement |
 | Gear change, cannon, machine gun | jolt | gear and ammo, which reach every PC |
+| Engine catching or coming to rest (T-72) | jolt, then silence while it is off | [t72.md](t72.md), starting and stopping |
 
 Pitches follow the tank; **all strengths are estimates** to tune on the real seat: `FTSShakerTuning`, `[/Script/Tank_Sim_V2.TSShakerSubsystem]` in
 `DefaultGame.ini`, for example `Tuning=(CannonJolt=1.2)`. A soft limit keeps the total under the strength setting.

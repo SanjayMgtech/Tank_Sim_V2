@@ -36,6 +36,9 @@ struct FTSShakerTuning
 	UPROPERTY(EditAnywhere, Category = "Shaker") float EngineFullLevel = 0.3f;
 	UPROPERTY(EditAnywhere, Category = "Shaker") float EngineFullRPM = 2000.f;
 
+	// The engine catching, or coming to rest.
+	UPROPERTY(EditAnywhere, Category = "Shaker") float EngineJolt = 0.5f;
+
 	// One shake per track link over the sprocket.
 	UPROPERTY(EditAnywhere, Category = "Shaker") float TrackLinkCm = 13.7f;
 	UPROPERTY(EditAnywhere, Category = "Shaker") float TrackFullLevel = 0.35f;
@@ -162,6 +165,7 @@ private:
 	float SmoothedRPM = 0.f;
 	float RoughAcceleration = 0.f;
 	int32 LastGear = 0;
+	bool bLastShudder = false;
 	int32 LastCannonAmmo = 0;
 	int32 LastMachineGunAmmo = 0;
 	int32 GearJolts = 0;
